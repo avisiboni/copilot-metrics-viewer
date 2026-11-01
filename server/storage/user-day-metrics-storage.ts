@@ -90,6 +90,55 @@ export async function getUserDayMetricsByDateRange(
   return rows.map(r => r.data);
 }
 
+export interface UserActivityBounds {
+  user_login: string;
+  user_id: number;
+  first_day: string;
+  last_day: string;
+}
+
+function isoDay(value: unknown): string {
+  if (typeof value === 'string') return value.slice(0, 10);
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const year = value.getFullYear();
+    const month = String(value.getMonth() + 1).padStart(2, '0');
+    const day = String(value.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+  return String(value ?? '').slice(0, 10);
+}
+
+/** First and last usage days per login in the range (for former-seat reconstruction). */
+export async function getUserActivityBoundsByDateRange(
+  scope: string,
+  identifier: string,
+  startDate: string,
+  endDate: string
+): Promise<UserActivityBounds[]> {
+  const pool = getPool();
+  const normalizedScope = baseScope(scope);
+  const { rows } = await pool.query(
+    `SELECT user_login,
+            MAX(user_id) AS user_id,
+            MIN(metrics_date) AS first_day,
+            MAX(metrics_date) AS last_day
+     FROM user_day_metrics
+     WHERE scope = $1 AND identifier = $2
+       AND metrics_date BETWEEN $3 AND $4
+     GROUP BY user_login
+     ORDER BY user_login ASC`,
+    [normalizedScope, identifier, startDate, endDate]
+  );
+  return rows
+    .map((row) => ({
+      user_login: String(row.user_login || ''),
+      user_id: Number(row.user_id) || 0,
+      first_day: isoDay(row.first_day),
+      last_day: isoDay(row.last_day),
+    }))
+    .filter((row) => row.user_login && row.first_day && row.last_day);
+}
+
 /**
  * Check whether any per-day user records have been stored for a given date.
  * Used to avoid duplicate downloads during bulk sync.

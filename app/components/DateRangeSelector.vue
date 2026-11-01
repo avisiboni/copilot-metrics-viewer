@@ -12,6 +12,7 @@
             <span class="date-range-panel__applied">{{ appliedSummary }}</span>
             <span v-if="billingSuffix" class="date-range-panel__billing">{{ billingSuffix }}</span>
             <span v-if="usageReportSuffix" class="date-range-panel__report">{{ usageReportSuffix }}</span>
+            <span v-if="yearJobRunning" class="date-range-panel__syncing">{{ t('dateRange.thisYearFetching') }}</span>
           </div>
           <v-icon
             size="small"
@@ -65,6 +66,18 @@
               {{ t('dateRange.last28Days') }}
             </v-btn>
             <v-btn
+              v-if="enableHistoricalMode"
+              color="primary"
+              variant="outlined"
+              size="small"
+              class="date-range-panel__action-btn"
+              :loading="yearJobRunning"
+              :disabled="yearJobRunning"
+              @click="fetchThisYear"
+            >
+              {{ t('dateRange.thisYear') }}
+            </v-btn>
+            <v-btn
               color="primary"
               variant="flat"
               size="small"
@@ -76,13 +89,98 @@
             </v-btn>
           </div>
         </div>
+        <div v-if="enableHistoricalMode" class="date-range-panel__year">
+          <p class="date-range-panel__caption">{{ t('dateRange.thisYearCaption') }}</p>
+          <div v-if="showYearProgress" class="date-range-panel__progress">
+            <template v-if="yearJobRunning || jobProgress">
+              <v-progress-linear
+                :model-value="progressPercent"
+                :indeterminate="progressIndeterminate"
+                color="primary"
+                bg-color="#e8e8ee"
+                height="8"
+                rounded
+              />
+              <div class="date-range-panel__phases">
+                <v-chip
+                  v-for="phase in yearPhases"
+                  :key="phase.id"
+                  size="x-small"
+                  label
+                  :variant="phaseChipVariant(phase.id)"
+                  :color="phaseChipColor(phase.id)"
+                >
+                  {{ t(phase.labelKey) }}
+                </v-chip>
+              </div>
+              <p v-if="progressStatusText" class="date-range-panel__progress-status">
+                {{ progressStatusText }}
+              </p>
+            </template>
+            <v-alert
+              v-if="jobError"
+              type="error"
+              variant="tonal"
+              density="compact"
+              closable
+              :close-label="t('common.close')"
+              @click:close="jobError = null"
+            >
+              {{ jobError }}
+            </v-alert>
+          </div>
+        </div>
       </v-expansion-panel-text>
     </v-expansion-panel>
   </v-expansion-panels>
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Options } from '@/model/Options'
+
+type SyncPhase = 'metrics' | 'users' | 'seats' | 'billing' | 'done'
+type JobStatus = 'running' | 'completed' | 'failed'
+
+interface SyncProgress {
+  jobId: string
+  status: JobStatus
+  phase: SyncPhase
+  completedDays: number
+  totalDays: number
+  skippedDays: number
+  failedDays: number
+  currentDate?: string
+  errors: string[]
+  since: string
+  until: string
+  startedAt: string
+  finishedAt?: string
+}
+
+interface BackfillYearResponse {
+  action: 'backfill-year'
+  jobId: string
+  since: string
+  until: string
+}
+
+const YEAR_PHASES = [
+  { id: 'metrics' as const, labelKey: 'dateRange.phaseMetrics' as const },
+  { id: 'users' as const, labelKey: 'dateRange.phaseUsers' as const },
+  { id: 'seats' as const, labelKey: 'dateRange.phaseSeats' as const },
+  { id: 'billing' as const, labelKey: 'dateRange.phaseBilling' as const },
+]
+
+const PHASE_ORDER: Record<SyncPhase, number> = {
+  metrics: 0,
+  users: 1,
+  seats: 2,
+  billing: 3,
+  done: 4,
+}
+
+const POLL_MS = 1500
 
 interface Props {
   loading?: boolean
@@ -92,6 +190,8 @@ interface Props {
   minDate?: string
   /** Latest date for which data is available (YYYY-MM-DD). */
   maxDate?: string
+  /** Show the This year backfill control (historical / Postgres mode). */
+  enableHistoricalMode?: boolean
 }
 
 interface Emits {
@@ -100,6 +200,7 @@ interface Emits {
     until?: string
     description: string
     excludeHolidays?: boolean
+    refreshDataRange?: boolean
   }): void
 }
 
@@ -109,6 +210,7 @@ const props = withDefaults(defineProps<Props>(), {
   billingRange: null,
   minDate: undefined,
   maxDate: undefined,
+  enableHistoricalMode: false,
 })
 
 const emit = defineEmits<Emits>()
@@ -284,17 +386,257 @@ function applyDateRange() {
   })
 }
 
+const yearPhases = YEAR_PHASES
+const yearJobRunning = ref(false)
+const jobProgress = ref<SyncProgress | null>(null)
+const jobError = ref<string | null>(null)
+const preserveSelectionOnRangeUpdate = ref(false)
+
 watch(
   () => [props.minDate, props.maxDate] as const,
   ([newMin, newMax], [oldMin, oldMax]) => {
     if (newMin === oldMin && newMax === oldMax) return
+    if (preserveSelectionOnRangeUpdate.value) {
+      preserveSelectionOnRangeUpdate.value = false
+      return
+    }
     applyDefaults()
     applyDateRange()
   }
 )
 
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+let pollGeneration = 0
+
+const showYearProgress = computed(() =>
+  yearJobRunning.value || !!jobProgress.value || !!jobError.value
+)
+
+const progressIndeterminate = computed(() => {
+  const p = jobProgress.value
+  if (!yearJobRunning.value) return false
+  if (!p) return true
+  return p.phase === 'metrics' && !(p.totalDays > 0)
+})
+
+const progressPercent = computed(() => {
+  const p = jobProgress.value
+  if (!p) return 0
+  if (p.status === 'completed' || p.phase === 'done') return 100
+  if (p.phase === 'metrics' && p.totalDays > 0) {
+    return Math.min(84, Math.round((p.completedDays / p.totalDays) * 85))
+  }
+  if (p.phase === 'users') return 88
+  if (p.phase === 'seats') return 93
+  if (p.phase === 'billing') return 97
+  return 0
+})
+
+const progressStatusText = computed(() => {
+  const p = jobProgress.value
+  if (!p) {
+    return yearJobRunning.value ? t.value('dateRange.progressWorking') : ''
+  }
+  const fetching = p.currentDate
+    ? t.value('dateRange.progressFetching', { date: p.currentDate })
+    : ''
+  const days = p.totalDays
+    ? t.value('dateRange.progressDays', { completed: p.completedDays, total: p.totalDays })
+    : ''
+  const skipped = p.skippedDays
+    ? t.value('dateRange.progressSkipped', { count: p.skippedDays })
+    : ''
+  return [fetching, days, skipped].filter(Boolean).join(' · ')
+})
+
+function currentPhaseIndex(): number {
+  const phase = jobProgress.value?.phase ?? 'metrics'
+  if (jobProgress.value?.status === 'completed') return PHASE_ORDER.done
+  return PHASE_ORDER[phase] ?? 0
+}
+
+function phaseChipVariant(phase: Exclude<SyncPhase, 'done'>): 'flat' | 'tonal' | 'outlined' {
+  const idx = PHASE_ORDER[phase]
+  const current = currentPhaseIndex()
+  if (idx < current) return 'tonal'
+  if (idx === current) return 'flat'
+  return 'outlined'
+}
+
+function phaseChipColor(phase: Exclude<SyncPhase, 'done'>): string {
+  const idx = PHASE_ORDER[phase]
+  const current = currentPhaseIndex()
+  if (idx < current) return 'success'
+  if (idx === current) return 'primary'
+  return 'default'
+}
+
+function identityParams(): Record<string, string> {
+  const options = Options.fromRoute(useRoute())
+  const params = options.toParams()
+  const { since: _since, until: _until, excludeHolidays: _holidays, locale: _locale, users: _users, ...identity } = params
+  return identity
+}
+
+function parseJsonObject(value: string): Record<string, unknown> | undefined {
+  const trimmed = value.trim()
+  if (!trimmed.startsWith('{')) return undefined
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+function readJobId(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const parsed = parseJsonObject(value)
+    return parsed ? readJobId(parsed) : undefined
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const rec = value as { jobId?: unknown; data?: unknown }
+  if (typeof rec.jobId === 'string' && rec.jobId.trim()) return rec.jobId.trim()
+  return readJobId(rec.data)
+}
+
+function getConflictJobId(err: unknown): string | undefined {
+  if (!err || typeof err !== 'object') return undefined
+  const e = err as {
+    statusCode?: number
+    status?: number
+    data?: unknown
+    statusMessage?: string
+    message?: string
+  }
+  if ((e.statusCode ?? e.status) !== 409) return undefined
+  return readJobId(e.data) || readJobId(e.statusMessage) || readJobId(e.message)
+}
+
+function describeError(err: unknown): string {
+  if (err && typeof err === 'object' && 'data' in err) {
+    const data = (err as {
+      data?: { statusMessage?: string; message?: string; error?: string }
+    }).data
+    const nested = data?.statusMessage ? parseJsonObject(data.statusMessage) : undefined
+    if (typeof nested?.error === 'string' && nested.error) return nested.error
+    if (data?.statusMessage) return data.statusMessage
+    if (data?.message) return data.message
+    if (data?.error) return data.error
+  }
+  return err instanceof Error ? err.message : String(err)
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearTimeout(pollTimer)
+    pollTimer = null
+  }
+}
+
+function applyYearRange(since: string, until: string) {
+  if (!since || !until) return
+  preserveSelectionOnRangeUpdate.value = true
+  fromDate.value = since
+  toDate.value = until
+  emit('date-range-changed', {
+    since: fromDate.value,
+    until: toDate.value,
+    description: dateRangeText.value,
+    excludeHolidays: excludeHolidays.value,
+    refreshDataRange: true,
+  })
+}
+
+function finishJob(progress: SyncProgress) {
+  yearJobRunning.value = false
+  stopPolling()
+  if (progress.status === 'failed') {
+    jobProgress.value = progress
+    jobError.value = progress.errors?.filter(Boolean).join('; ') || t.value('dateRange.progressFailed')
+    return
+  }
+  jobProgress.value = null
+  applyYearRange(progress.since, progress.until)
+}
+
+function schedulePoll(jobId: string, generation: number) {
+  stopPolling()
+  pollTimer = setTimeout(() => {
+    void pollProgress(jobId, generation)
+  }, POLL_MS)
+}
+
+async function pollProgress(jobId: string, generation: number) {
+  if (generation !== pollGeneration) return
+  try {
+    const progress = await $fetch<SyncProgress>('/api/admin/sync-progress', {
+      query: { jobId, ...identityParams() },
+    })
+    if (generation !== pollGeneration) return
+    jobProgress.value = progress
+    if (progress.status === 'completed' || progress.status === 'failed') {
+      finishJob(progress)
+      return
+    }
+    schedulePoll(jobId, generation)
+  } catch (err) {
+    if (generation !== pollGeneration) return
+    yearJobRunning.value = false
+    stopPolling()
+    jobError.value = describeError(err)
+  }
+}
+
+async function fetchThisYear() {
+  if (yearJobRunning.value) return
+  yearJobRunning.value = true
+  jobError.value = null
+  jobProgress.value = null
+  pollGeneration += 1
+  const generation = pollGeneration
+  try {
+    const result = await $fetch<BackfillYearResponse>('/api/admin/sync', {
+      method: 'POST',
+      body: { action: 'backfill-year', ...identityParams() },
+    })
+    if (generation !== pollGeneration) return
+    jobProgress.value = {
+      jobId: result.jobId,
+      status: 'running',
+      phase: 'metrics',
+      completedDays: 0,
+      totalDays: 0,
+      skippedDays: 0,
+      failedDays: 0,
+      errors: [],
+      since: result.since,
+      until: result.until,
+      startedAt: new Date().toISOString(),
+    }
+    void pollProgress(result.jobId, generation)
+  } catch (err) {
+    if (generation !== pollGeneration) return
+    const conflictJobId = getConflictJobId(err)
+    if (conflictJobId) {
+      void pollProgress(conflictJobId, generation)
+      return
+    }
+    yearJobRunning.value = false
+    jobError.value = describeError(err)
+  }
+}
+
 onMounted(() => {
   applyDateRange()
+})
+
+onUnmounted(() => {
+  pollGeneration += 1
+  stopPolling()
 })
 </script>
 
@@ -449,5 +791,47 @@ onMounted(() => {
 
 .date-range-panel__apply-btn :deep(.v-btn__content) {
   color: #fff !important;
+}
+
+.date-range-panel__syncing {
+  font-weight: 600;
+  color: var(--brand-primary);
+  font-size: 0.75rem;
+}
+
+.date-range-panel__year {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding-top: 10px;
+}
+
+.date-range-panel__caption {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: #6e6e7a;
+}
+
+.date-range-panel__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.date-range-panel__phases {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.date-range-panel__progress-status {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: #6e6e7a;
 }
 </style>

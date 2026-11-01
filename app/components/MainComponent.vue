@@ -99,6 +99,7 @@
         :billing-range="tabBillingRange"
         :min-date="dataRange?.earliest"
         :max-date="dataRange?.latest"
+        :enable-historical-mode="enableHistoricalMode"
         @date-range-changed="handleDateRangeChange"
       />
 
@@ -200,6 +201,11 @@
                   v-if="item === 'users'"
                   :date-range="dateRange"
                   :date-range-description="dateRangeDescription"
+                  :seats="seats"
+                />
+                <UsageReportViewer
+                  v-if="item === 'usage report'"
+                  :date-range="dateRange"
                 />
                 <UsageBillingViewer
                   v-if="item === 'usage & billing'"
@@ -207,7 +213,11 @@
                   :date-range-description="dateRangeDescription"
                   :seats="seats"
                 />
-                <SeatsAnalysisViewer v-if="item === 'seat analysis'" :seats="seats" />
+                <SeatsAnalysisViewer
+                  v-if="item === 'seat analysis'"
+                  :seats="seats"
+                  :date-range="dateRange"
+                />
                 <InviteMembersViewer v-if="item === 'invite members'" />
                 <ApiResponse
                   v-if="item === 'api response'"
@@ -219,7 +229,7 @@
             </keep-alive>
           </v-window-item>
           <BrandDismissibleAlert
-            v-show="tab !== 'invite members' && ((metricsReady && metrics.length == 0 && tab !== 'seat analysis') || (seatsReady && seats.length == 0 && tab === 'seat analysis'))"
+            v-show="tab !== 'invite members' && tab !== 'usage report' && ((metricsReady && metrics.length == 0 && tab !== 'seat analysis') || (seatsReady && seats.length == 0 && tab === 'seat analysis'))"
             type="warning"
             density="compact"
             wrapper-class="ma-3"
@@ -263,6 +273,7 @@ import DateRangeSelector from './DateRangeSelector.vue'
 import UserMetricsViewer from './UserMetricsViewer.vue'
 import UsageBillingViewer from './UsageBillingViewer.vue'
 import InviteMembersViewer from './InviteMembersViewer.vue'
+import UsageReportViewer from './UsageReportViewer.vue'
 import BrandPageSkeleton from './BrandPageSkeleton.vue'
 import BrandDismissibleAlert from './BrandDismissibleAlert.vue'
 import AiChatPanel from './AiChatPanel.vue'
@@ -290,6 +301,7 @@ const TAB_ICONS: Record<string, string> = {
   'copilot chat': 'mdi-chat-outline',
   'usage insights': 'mdi-chart-timeline-variant',
   users: 'mdi-account-outline',
+  'usage report': 'mdi-file-chart-outline',
   'usage & billing': 'mdi-currency-usd',
   'seat analysis': 'mdi-seat-outline',
   'invite members': 'mdi-account-plus-outline',
@@ -310,6 +322,7 @@ export default defineNuxtComponent({
     UserMetricsViewer,
     UsageBillingViewer,
     InviteMembersViewer,
+    UsageReportViewer,
     BrandPageSkeleton,
     BrandDismissibleAlert,
     AiChatPanel
@@ -320,7 +333,7 @@ export default defineNuxtComponent({
     },
     showTabSkeleton() {
       if (this.signInRequired) return false;
-      if (this.tab === 'invite members') return false;
+      if (this.tab === 'invite members' || this.tab === 'usage report') return false;
       if (tabUsesSeatsLoading(this.tab)) {
         return !this.seatsReady;
       }
@@ -331,7 +344,7 @@ export default defineNuxtComponent({
     },
     showTabContent() {
       if (this.showTabSkeleton) return false;
-      if (this.tab === 'invite members') return true;
+      if (this.tab === 'invite members' || this.tab === 'usage report') return true;
       if (this.tab === 'seat analysis') {
         return this.seatsReady;
       }
@@ -402,6 +415,7 @@ export default defineNuxtComponent({
       until?: string; 
       description: string;
       excludeHolidays?: boolean;
+      refreshDataRange?: boolean;
     }) {
       this.dateRangeDescription = newDateRange.description;
       this.dateRange = {
@@ -413,6 +427,10 @@ export default defineNuxtComponent({
       this.holidayOptions = {
         excludeHolidays: newDateRange.excludeHolidays,
       };
+
+      if (newDateRange.refreshDataRange) {
+        await this.fetchDataRange();
+      }
 
       await this.fetchMetrics();
     },
@@ -499,6 +517,7 @@ export default defineNuxtComponent({
       tabItems: [
         'copilot chat',
         'users',
+        'usage report',
         'invite members',
         'usage & billing',
         'seat analysis',
@@ -664,6 +683,7 @@ export default defineNuxtComponent({
     const sidebarOpen = ref(true);
     const sidebarRail = ref(false);
 
+    const enableHistoricalMode = computed(() => isEnvTruthy(config.public.enableHistoricalMode));
     const dataRange = ref<{ earliest: string; latest: string; mode: string } | null>(null);
     const fetchDataRange = async () => {
       try {
@@ -733,6 +753,7 @@ export default defineNuxtComponent({
       aiChatQueryParams,
       dataRange,
       fetchDataRange,
+      enableHistoricalMode,
     };
   },
 })

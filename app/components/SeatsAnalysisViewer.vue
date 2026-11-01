@@ -29,7 +29,11 @@
       </v-card>
     </div>
 
-    <BrandMonthlySeatInvoiceSection :seats="allSeats" show-chart />
+    <BrandMonthlySeatInvoiceSection
+      :seats="allSeats"
+      :date-range="dateRange"
+      show-chart
+    />
 
     <v-card v-if="billing" flat class="pa-3 mb-2 brand-info-banner">
       <v-card-title class="text-h6">{{ t('seats.billingTitle') }}</v-card-title>
@@ -79,9 +83,21 @@
           class="brand-data-table"
         >
           <template #item="{ item, index }">
-            <tr>
+            <tr :class="{ 'seat-row--removed': item.seat_removed }">
               <td>{{ index + 1 }}</td>
               <td>{{ item.login }}</td>
+              <td>
+                <v-chip
+                  v-if="item.seat_removed"
+                  variant="flat"
+                  size="x-small"
+                  class="brand-status-chip brand-status-chip--removed"
+                  :title="t('seats.statusRemovedHint')"
+                >
+                  {{ t('seats.statusRemoved') }}
+                </v-chip>
+                <span v-else>{{ t('seats.statusAssigned') }}</span>
+              </td>
               <td>
                 <span v-if="item.email" class="brand-table-email">{{ item.email }}</span>
                 <span v-else class="brand-credits-cell--na">{{ t('common.emDash') }}</span>
@@ -100,14 +116,15 @@
 </template>
 
 <script lang="ts">
-import { defineComponent, ref, watch, computed, onMounted } from 'vue';
+import { defineComponent, ref, computed, onMounted, toRef } from 'vue';
 import BrandTableShell from '@/components/BrandTableShell.vue';
 import BrandMonthlySeatInvoiceSection from '@/components/BrandMonthlySeatInvoiceSection.vue';
 import type { Seat } from '@/model/Seat';
 import type { CopilotBillingSettings } from '../../shared/types/copilot-usage';
 import { downloadSeatAnalyticsExcel } from '../../shared/utils/seat-analytics-excel';
+import { useSeatsWithFormer } from '@/composables/useSeatsWithFormer';
 
-export type SeatStatusFilter = 'all' | 'noshow' | 'inactive7' | 'inactive30';
+export type SeatStatusFilter = 'all' | 'noshow' | 'inactive7' | 'inactive30' | 'removed';
 
 function isNoshowSeat(seat: Seat): boolean {
   return !seat.last_activity_at;
@@ -127,17 +144,22 @@ function matchesSeatFilter(seat: Seat, filter: SeatStatusFilter, oneWeekAgo: Dat
   switch (filter) {
     case 'all':
       return true;
+    case 'removed':
+      return Boolean(seat.seat_removed);
     case 'noshow':
-      return isNoshowSeat(seat);
+      return !seat.seat_removed && isNoshowSeat(seat);
     case 'inactive7':
-      return isInactive7Seat(seat, oneWeekAgo);
+      return !seat.seat_removed && isInactive7Seat(seat, oneWeekAgo);
     case 'inactive30':
-      return isInactive30Seat(seat, thirtyDaysAgo);
+      return !seat.seat_removed && isInactive30Seat(seat, thirtyDaysAgo);
   }
 }
 
 function sortSeatsByActivity(seats: Seat[]): Seat[] {
   return [...seats].sort((a, b) => {
+    if (Boolean(a.seat_removed) !== Boolean(b.seat_removed)) {
+      return a.seat_removed ? -1 : 1;
+    }
     if (a.last_activity_at === null) return -1;
     if (b.last_activity_at === null) return 1;
     return new Date(a.last_activity_at) > new Date(b.last_activity_at) ? 1 : -1;
@@ -152,6 +174,10 @@ export default defineComponent({
       type: Array as () => Seat[],
       required: true,
       default: () => []
+    },
+    dateRange: {
+      type: Object as () => { since?: string; until?: string },
+      default: () => ({})
     }
   },
   setup(props) {
@@ -159,9 +185,24 @@ export default defineComponent({
     const config = useRuntimeConfig();
 
     const billing = ref<CopilotBillingSettings | null>(null);
-    const allSeats = ref<Seat[]>([]);
     const seatFilter = ref<SeatStatusFilter>('all');
     const exportingExcel = ref(false);
+
+    const seatsProp = toRef(props, 'seats');
+    const since = computed(() => props.dateRange?.since);
+    const until = computed(() => props.dateRange?.until);
+    const { seatsWithFormer, formerSeats, formerLoading } = useSeatsWithFormer(
+      seatsProp,
+      since,
+      until
+    );
+
+    const assignedSeats = computed(() =>
+      sortSeatsByActivity((props.seats || []).filter((seat) => !seat.seat_removed))
+    );
+    const allSeats = computed(() => sortSeatsByActivity(seatsWithFormer.value));
+    const invoiceSeats = seatsWithFormer;
+    const removedCount = computed(() => formerSeats.value.length);
 
     const activityCutoffs = computed(() => {
       const oneWeekAgo = new Date();
@@ -170,18 +211,6 @@ export default defineComponent({
       thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
       return { oneWeekAgo, thirtyDaysAgo };
     });
-
-    watch(
-      () => props.seats,
-      (seats) => {
-        if (seats && Array.isArray(seats)) {
-          allSeats.value = sortSeatsByActivity(seats);
-        } else {
-          allSeats.value = [];
-        }
-      },
-      { immediate: true }
-    );
 
     onMounted(async () => {
       try {
@@ -193,17 +222,17 @@ export default defineComponent({
     });
 
     const noshowSeats = computed(() =>
-      allSeats.value.filter((seat) => isNoshowSeat(seat)).length
+      assignedSeats.value.filter((seat) => isNoshowSeat(seat)).length
     );
 
     const unusedSeatsInSevenDays = computed(() => {
       const { oneWeekAgo } = activityCutoffs.value;
-      return allSeats.value.filter((seat) => isInactive7Seat(seat, oneWeekAgo)).length;
+      return assignedSeats.value.filter((seat) => isInactive7Seat(seat, oneWeekAgo)).length;
     });
 
     const unusedSeatsInThirtyDays = computed(() => {
       const { thirtyDaysAgo } = activityCutoffs.value;
-      return allSeats.value.filter((seat) => isInactive30Seat(seat, thirtyDaysAgo)).length;
+      return assignedSeats.value.filter((seat) => isInactive30Seat(seat, thirtyDaysAgo)).length;
     });
 
     const displayedSeats = computed(() => {
@@ -238,7 +267,7 @@ export default defineComponent({
         subtitle: isTeamView.value
           ? t.value('seats.subtitleAssignedTeam', { team: currentTeam.value })
           : t.value('seats.subtitleAssigned'),
-        count: allSeats.value.length,
+        count: assignedSeats.value.length,
         tooltip: t.value('seats.tooltipTotal', { scope: teamScope.value })
       },
       {
@@ -261,6 +290,13 @@ export default defineComponent({
         subtitle: t.value('seats.subtitleNoUse30'),
         count: unusedSeatsInThirtyDays.value,
         tooltip: t.value('seats.tooltipInactive', { days: 30 })
+      },
+      {
+        filter: 'removed' as const,
+        title: t.value('seats.removedInPeriod'),
+        subtitle: t.value('seats.subtitleRemoved'),
+        count: removedCount.value,
+        tooltip: t.value('seats.tooltipRemoved')
       }
     ]);
 
@@ -268,7 +304,8 @@ export default defineComponent({
       all: t.value('seats.tableAll'),
       noshow: t.value('seats.tableNeverUsed'),
       inactive7: t.value('seats.tableNoActivity7'),
-      inactive30: t.value('seats.tableNoActivity30')
+      inactive30: t.value('seats.tableNoActivity30'),
+      removed: t.value('seats.tableRemoved')
     }));
 
     const tableTitle = computed(() =>
@@ -280,6 +317,7 @@ export default defineComponent({
     const headers = computed(() => [
       { title: t.value('seats.colSerial'), key: 'serialNumber' },
       { title: t.value('seats.colLogin'), key: 'login' },
+      { title: t.value('seats.colStatus'), key: 'status' },
       { title: t.value('seats.colEmail'), key: 'email' },
       { title: t.value('seats.colGithubId'), key: 'id' },
       { title: t.value('seats.colTeam'), key: 'team' },
@@ -302,6 +340,9 @@ export default defineComponent({
           labels: {
             serial: t.value('seats.colSerial'),
             login: t.value('seats.colLogin'),
+            status: t.value('seats.colStatus'),
+            statusAssigned: t.value('seats.statusAssigned'),
+            statusRemoved: t.value('seats.statusRemoved'),
             email: t.value('seats.colEmail'),
             name: t.value('users.colName'),
             githubId: t.value('seats.colGithubId'),
@@ -321,6 +362,7 @@ export default defineComponent({
     return {
       billing,
       allSeats,
+      invoiceSeats,
       seatFilter,
       displayedSeats,
       seatFilterTiles,
@@ -328,6 +370,7 @@ export default defineComponent({
       activeFilterLabel,
       headers,
       exportingExcel,
+      formerLoading,
       exportSeatsExcel,
       toggleSeatFilter,
       isTeamView,

@@ -83,14 +83,41 @@ export function buildUnavailableAiCredits(): UserAiCredits {
   }
 }
 
-/** Map usage metrics report `ai_credits_used` to dashboard credits. */
-export function parseMetricsAiCredits(used: unknown): UserAiCredits | undefined {
-  const value = usageNumber(used)
-  if (value <= 0) return undefined
-  return { used: value, source: 'metrics' }
+export type BillingUserFetchError = {
+  status: number
+  reason: string
 }
 
-/** Prefer billing totals when present; keep metrics as fallback and enrich with billing USD. */
+export function recordBillingUserFetchError(
+  errors: Map<string, BillingUserFetchError>,
+  login: string,
+  status: number,
+  reason: string
+) {
+  const key = login.trim().toLowerCase()
+  if (!key) return
+  const existing = errors.get(key)
+  if (!existing || existing.status === 404) {
+    errors.set(key, { status, reason })
+  }
+}
+
+export function buildErrorAiCredits(status: number, reason?: string): UserAiCredits {
+  return {
+    used: 0,
+    source: 'error',
+    httpStatus: status,
+    errorReason: reason
+  }
+}
+
+/** Map usage metrics report `ai_credits_used` to dashboard credits. */
+export function parseMetricsAiCredits(used: unknown): UserAiCredits | undefined {
+  if (used == null || used === '') return undefined
+  return { used: usageNumber(used), source: 'metrics' }
+}
+
+/** Prefer Copilot usage-report credits. Use billing only when it returned real totals. */
 export function mergeUserAiCredits(
   metrics?: UserAiCredits,
   billing?: UserAiCredits
@@ -98,17 +125,10 @@ export function mergeUserAiCredits(
   if (billing?.source === 'billing' && (billing.used > 0 || (billing.netAmount ?? 0) > 0)) {
     return billing
   }
-  if (metrics?.source === 'metrics' && metrics.used > 0) {
-    if (billing?.netAmount != null && billing.netAmount > 0) {
-      return {
-        ...metrics,
-        netAmount: billing.netAmount,
-        exceedsQuota: billing.exceedsQuota
-      }
-    }
+  if (metrics?.source === 'metrics') {
     return metrics
   }
-  if (billing && billing.source !== 'unavailable') {
+  if (billing && billing.source !== 'error' && billing.source !== 'unavailable') {
     return billing
   }
   return metrics

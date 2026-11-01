@@ -36,6 +36,7 @@ import {
 } from '../server/storage/user-metrics-storage';
 import {
   saveUserDayMetricsBatch, getUserDayMetricsByDateRange, hasUserDayMetricsForDate,
+  getUserActivityBoundsByDateRange,
 } from '../server/storage/user-day-metrics-storage';
 import type { UserDayRecord } from '../server/services/github-copilot-usage-api';
 import type { CopilotMetrics } from '../app/model/Copilot_Metrics';
@@ -613,6 +614,34 @@ describe('PostgreSQL Storage Layer', () => {
       await saveUserDayMetricsBatch('organization', 'test-org', []);
       const result = await getUserDayMetricsByDateRange('organization', 'test-org', '2026-02-01', '2026-02-28');
       expect(result).toHaveLength(0);
+    });
+
+    it('returns first and last usage days per login in range', async () => {
+      await saveUserDayMetricsBatch('organization', 'test-org', [
+        mockUserDayRecord('YuvalCohenM', 10, '2026-06-21'),
+        mockUserDayRecord('YuvalCohenM', 10, '2026-07-04'),
+        mockUserDayRecord('alice', 1, '2026-06-22'),
+        mockUserDayRecord('alice', 1, '2026-09-01'),
+      ]);
+      const bounds = await getUserActivityBoundsByDateRange(
+        'organization',
+        'test-org',
+        '2026-06-01',
+        '2026-09-08'
+      );
+      expect(bounds).toHaveLength(2);
+      expect(bounds.find((row) => row.user_login === 'alice')).toEqual({
+        user_login: 'alice',
+        user_id: 1,
+        first_day: '2026-06-22',
+        last_day: '2026-09-01',
+      });
+      expect(bounds.find((row) => row.user_login === 'YuvalCohenM')).toEqual({
+        user_login: 'YuvalCohenM',
+        user_id: 10,
+        first_day: '2026-06-21',
+        last_day: '2026-07-04',
+      });
     });
   });
 });

@@ -36,7 +36,7 @@ export function tabToSkeletonLayout(tab: string | null | undefined): BrandPageSk
 export function tabUsesMainMetricsLoading(tab: string | null | undefined): boolean {
   if (!tab) return true
   if (tab === 'seat analysis') return false
-  if (tab === 'users' || tab === 'usage & billing' || tab === 'invite members') return false
+  if (tab === 'users' || tab === 'usage & billing' || tab === 'invite members' || tab === 'usage report') return false
   return true
 }
 

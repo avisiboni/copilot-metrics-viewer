@@ -10,6 +10,10 @@ export class Seat {
     email?: string | null;
     /** Organization directory display name when enriched. */
     name?: string | null;
+    /** True when this row is a former seat reconstructed from usage in the selected range. */
+    seat_removed?: boolean;
+    /** Last day the seat was known assigned (usage), YYYY-MM-DD. Null if still assigned. */
+    removed_at?: string | null;
 
     constructor(data: any) {
         this.login = data.assignee ? data.assignee.login : (data.login || 'deprecated');
@@ -19,9 +23,11 @@ export class Seat {
         this.last_activity_at = data.last_activity_at;
         this.last_activity_editor = data.last_activity_editor;
         this.plan_type = data.plan_type;
-        this.email = data.email ?? data.assignee?.email ?? null;
-        this.name = data.name ?? data.assignee?.name ?? null;
-    }
+    this.email = data.email ?? data.assignee?.email ?? null;
+    this.name = data.name ?? data.assignee?.name ?? null;
+    this.seat_removed = Boolean(data.seat_removed);
+    this.removed_at = data.removed_at ?? null;
+}
 }
 
 export class TotalSeats {

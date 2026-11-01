@@ -151,8 +151,9 @@
           </v-row>
 
           <BrandMonthlySeatInvoiceSection
-            v-if="seats.length"
-            :seats="seats"
+            v-if="invoiceSeats.length"
+            :seats="invoiceSeats"
+            :date-range="dateRange"
             use-billing-title
             :show-historical-hint="false"
           />
@@ -293,6 +294,7 @@ import BillingSkuDetailDialog from '@/components/BillingSkuDetailDialog.vue'
 import { billingAlertSummary } from '../../shared/utils/billing-alert'
 import { isCopilotBillingSku } from '../../shared/utils/billing-normalize'
 import { useMonthlySeatInvoice } from '@/composables/useMonthlySeatInvoice'
+import { useSeatsWithFormer } from '@/composables/useSeatsWithFormer'
 import { useTabBillingRange, useTabReportRange } from '@/composables/useTabReportRange'
 import { Bar, Pie } from 'vue-chartjs'
 import {
@@ -354,7 +356,11 @@ export default defineComponent({
     const tabBillingRange = useTabBillingRange()
     const route = useRoute()
     const seatsRef = toRef(props, 'seats')
-    const { monthlyTotals, seatUnitPrice } = useMonthlySeatInvoice(seatsRef)
+    const since = computed(() => props.dateRange.since)
+    const until = computed(() => props.dateRange.until)
+    const { seatsWithFormer } = useSeatsWithFormer(seatsRef, since, until)
+    const invoiceSeats = seatsWithFormer
+    const { monthlyTotals, seatUnitPrice } = useMonthlySeatInvoice(seatsWithFormer)
     const loading = ref(true)
     const error = ref<string | null>(null)
     const insights = ref<UsageInsightsResponse | null>(null)
@@ -761,7 +767,8 @@ export default defineComponent({
       billingRangeLabel,
       usageNarrowerThanBilling,
       skuDetailDialogOpen,
-      openSkuDetail
+      openSkuDetail,
+      invoiceSeats
     }
   }
 })

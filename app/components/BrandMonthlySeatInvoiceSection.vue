@@ -68,6 +68,9 @@
             <template #item.existing_seats="{ item }">
               <span class="brand-table-metric">{{ item.existing_seats }}</span>
             </template>
+            <template #item.removed_seats="{ item }">
+              <span class="brand-table-metric">{{ item.removed_seats }}</span>
+            </template>
             <template #item.total_seats="{ item }">
               <span class="brand-table-metric font-weight-bold">{{ item.total_seats }}</span>
             </template>
@@ -90,6 +93,7 @@
                 <td class="text-end font-weight-bold brand-table-metric text-medium-emphasis">
                   {{ t('common.emDash') }}
                 </td>
+                <td class="text-end font-weight-bold brand-table-metric">{{ monthlyTotals.removed_seats }}</td>
                 <td class="text-end font-weight-bold brand-table-metric">{{ monthlyTotals.total_seats }}</td>
                 <template v-if="seatUnitPrice > 0">
                   <td class="text-end font-weight-bold brand-table-metric">
@@ -131,6 +135,7 @@ import type { Seat } from '@/model/Seat'
 import BrandTableShell from '@/components/BrandTableShell.vue'
 import BrandDismissibleAlert from '@/components/BrandDismissibleAlert.vue'
 import { useMonthlySeatInvoice } from '@/composables/useMonthlySeatInvoice'
+import { useSeatsWithFormer } from '@/composables/useSeatsWithFormer'
 import {
   brandBarChartOptionsWithLegend,
   brandChartOptionsInContainer
@@ -157,18 +162,25 @@ export default defineComponent({
     useBillingTitle: {
       type: Boolean,
       default: false
+    },
+    dateRange: {
+      type: Object as () => { since?: string; until?: string },
+      default: () => ({})
     }
   },
   setup(props) {
     const { t } = useAppI18n()
-    const seatsRef = toRef(props, 'seats')
-    const invoice = useMonthlySeatInvoice(seatsRef)
+    const seatsProp = toRef(props, 'seats')
+    const since = computed(() => props.dateRange?.since)
+    const until = computed(() => props.dateRange?.until)
+    const { seatsWithFormer } = useSeatsWithFormer(seatsProp, since, until)
+    const invoice = useMonthlySeatInvoice(seatsWithFormer)
 
     const monthlyChartOptions = brandBarChartOptionsWithLegend({
       ...brandChartOptionsInContainer,
       scales: {
         x: { stacked: true },
-        y: { stacked: true }
+        y: { stacked: true, beginAtZero: true }
       }
     })
 
@@ -182,14 +194,21 @@ export default defineComponent({
             data: invoice.monthlyTableItems.value.map((row) => row.existing_seats),
             backgroundColor: '#C4B5FD',
             borderRadius: 4,
-            stack: 'seats'
+            stack: 'billed'
           },
           {
             label: t.value('seats.monthlyColNew'),
             data: invoice.monthlyTableItems.value.map((row) => row.new_seats),
             backgroundColor: '#7C3AED',
             borderRadius: 4,
-            stack: 'seats'
+            stack: 'billed'
+          },
+          {
+            label: t.value('seats.monthlyColRemoved'),
+            data: invoice.monthlyTableItems.value.map((row) => row.removed_seats),
+            backgroundColor: '#FFC700',
+            borderRadius: 4,
+            stack: 'removed'
           }
         ]
       }

@@ -260,6 +260,12 @@
                     <div v-if="item.name" class="brand-table-user-cell__sub">
                       {{ item.name }}
                     </div>
+                    <div v-if="item.assigned_seat" class="brand-table-user-cell__sub">
+                      {{ t('users.assignedSeatNoUsage') }}
+                    </div>
+                    <div v-else-if="item.seat_removed" class="brand-table-user-cell__sub">
+                      {{ t('users.seatRemovedHadUsage') }}
+                    </div>
                   </div>
                 </div>
               </template>
@@ -475,6 +481,8 @@ import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from 'v
 import { brandSelectMenuProps } from '@/utils/chart-theme';
 import { useTabReportRange } from '@/composables/useTabReportRange';
 import type { UserUsageRecord } from '../../shared/types/copilot-usage';
+import type { Seat } from '@/model/Seat';
+import { mergeAssignedSeatsIntoUsers } from '../../shared/utils/merge-assigned-seats-into-users';
 import type { BillingFetchResult } from '../../shared/types/billing-usage';
 import BrandCollapsibleBillingAlert from '@/components/BrandCollapsibleBillingAlert.vue';
 import BrandTableShell from '@/components/BrandTableShell.vue';
@@ -557,6 +565,10 @@ export default defineComponent({
     dateRangeDescription: {
       type: String,
       default: ''
+    },
+    seats: {
+      type: Array as () => Seat[],
+      default: () => []
     }
   },
   setup(props) {
@@ -569,6 +581,7 @@ export default defineComponent({
     const loading = ref(true);
     const error = ref<string | null>(null);
     const allUsers = ref<UserUsageRecord[]>([]);
+    const usageUserCount = ref(0);
     const adoptionByPhase = ref<AiAdoptionPhaseAggregate[]>([]);
     const filteredAdoptionByPhase = computed(() => filterPhases(adoptionByPhase.value));
     const adoptionLeaderboardNote = computed(() =>
@@ -637,6 +650,15 @@ export default defineComponent({
 
     const tableSubtitle = computed(() => {
       const parts: string[] = [];
+      if (props.seats.length > 0) {
+        parts.push(
+          t.value('users.subtitleUsageVsSeats', {
+            usageCount: usageUserCount.value,
+            seatCount: props.seats.length,
+            removedCount: allUsers.value.filter((u) => u.seat_removed).length
+          })
+        );
+      }
       if (reportRange.value) {
         parts.push(reportRange.value);
       }
@@ -807,7 +829,9 @@ export default defineComponent({
           params.until = props.dateRange.until;
         }
         const response = await $fetch<UserMetricsApiResponse>('/api/user-metrics', { params });
-        allUsers.value = response.users || [];
+        const reportUsers = response.users || [];
+        usageUserCount.value = reportUsers.length;
+        allUsers.value = mergeAssignedSeatsIntoUsers(reportUsers, props.seats || []);
         adoptionByPhase.value = response.adoptionByPhase || [];
         premiumCreditsMeta.value = response.premiumCredits;
         aiCreditsMeta.value = response.aiCredits;
@@ -821,7 +845,7 @@ export default defineComponent({
           reportRange.value = null;
         }
 
-        const logins = (response.users || []).map((u) => u.user_login);
+        const logins = allUsers.value.map((u) => u.user_login);
 
         if (
           !PREMIUM_CREDITS_TABLE_DISABLED &&
@@ -943,6 +967,14 @@ export default defineComponent({
         if (props.dateRange.since && props.dateRange.until && !selectedDay.value) {
           loadUsers();
         }
+      }
+    );
+
+    watch(
+      () => props.seats,
+      (seats) => {
+        if (loading.value) return;
+        allUsers.value = mergeAssignedSeatsIntoUsers(allUsers.value, seats || []);
       }
     );
 

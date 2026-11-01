@@ -137,6 +137,7 @@ export default defineNuxtConfig({
       entraClientId: process.env.NUXT_PUBLIC_ENTRA_CLIENT_ID || '',
       entraTenantId: process.env.NUXT_PUBLIC_ENTRA_TENANT_ID || '',
       enterprisePremiumQuota: Number(process.env.NUXT_PUBLIC_ENTERPRISE_PREMIUM_QUOTA) || 1000,
+      aiCreditsMonthlyQuota: Number(process.env.NUXT_PUBLIC_AI_CREDITS_MONTHLY_QUOTA) || 0,
       // Default $18 = current GitHub Copilot seat list for this org; override via env.
       copilotSeatUnitPrice: process.env.NUXT_PUBLIC_COPILOT_SEAT_UNIT_PRICE !== undefined
         ? Number(process.env.NUXT_PUBLIC_COPILOT_SEAT_UNIT_PRICE) || 0

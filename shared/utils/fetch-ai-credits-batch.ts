@@ -6,7 +6,9 @@ import { resolveEnterpriseSlug } from './billing-enterprise-premium'
 import {
   aggregateAiCreditsFromUserRows,
   buildAiCreditsForUser,
-  buildUnavailableAiCredits
+  buildErrorAiCredits,
+  buildUnavailableAiCredits,
+  type BillingUserFetchError
 } from './ai-credits'
 import {
   aiCreditsAuthKey,
@@ -106,7 +108,9 @@ export async function fetchAiCreditsForLogins(params: {
 
   if (!billing.available) {
     for (const login of missing) {
-      credits[login.toLowerCase()] = buildUnavailableAiCredits()
+      credits[login.toLowerCase()] = billing.httpStatus
+        ? buildErrorAiCredits(billing.httpStatus, billing.reason)
+        : buildUnavailableAiCredits()
     }
     return {
       credits,
@@ -118,6 +122,7 @@ export async function fetchAiCreditsForLogins(params: {
 
   let orgUserFilterBlocked = false
   const rows = new Map<string, import('./ai-credits').AiCreditsUserRow>()
+  const errors = new Map<string, BillingUserFetchError>()
 
   const orgResult = await fetchOrgAiCreditsByUser(
     params.org,
@@ -131,6 +136,9 @@ export async function fetchAiCreditsForLogins(params: {
   for (const [login, row] of orgResult.rows) {
     rows.set(login, row)
   }
+  for (const [login, error] of orgResult.errors) {
+    errors.set(login, error)
+  }
 
   const stillMissing = missing.filter((l) => !rows.has(l.toLowerCase()))
   if (stillMissing.length > 0) {
@@ -140,7 +148,7 @@ export async function fetchAiCreditsForLogins(params: {
       logger
     )
     if (enterpriseSlug) {
-      const entRows = await fetchEnterpriseAiCreditsByUser(
+      const entResult = await fetchEnterpriseAiCreditsByUser(
         enterpriseSlug,
         params.org,
         stillMissing,
@@ -149,8 +157,12 @@ export async function fetchAiCreditsForLogins(params: {
         params.headers,
         logger
       )
-      for (const [login, row] of entRows) {
+      for (const [login, row] of entResult.rows) {
         rows.set(login, row)
+        errors.delete(login)
+      }
+      for (const [login, error] of entResult.errors) {
+        if (!rows.has(login)) errors.set(login, error)
       }
     }
   }
@@ -160,8 +172,24 @@ export async function fetchAiCreditsForLogins(params: {
   for (const login of missing) {
     const key = login.toLowerCase()
     let aiCredits = buildAiCreditsForUser(login, rowCreditsMap)
+    const fetchError = errors.get(key)
+    if (aiCredits && fetchError) {
+      aiCredits = {
+        ...aiCredits,
+        httpStatus: fetchError.status,
+        errorReason: fetchError.reason
+      }
+    }
+    if (!aiCredits && fetchError) {
+      aiCredits = buildErrorAiCredits(fetchError.status, fetchError.reason)
+    }
     if (!aiCredits) {
-      aiCredits = orgUserFilterBlocked ? buildUnavailableAiCredits() : undefined
+      aiCredits = orgUserFilterBlocked
+        ? buildErrorAiCredits(
+            403,
+            'Org billing API blocks per-user AI credits for this organization'
+          )
+        : buildUnavailableAiCredits()
     }
     if (aiCredits) {
       credits[key] = aiCredits

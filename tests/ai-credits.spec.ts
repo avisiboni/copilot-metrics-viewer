@@ -87,15 +87,24 @@ describe('ai-credits', () => {
 
   test('parseMetricsAiCredits maps ai_credits_used from usage metrics reports', () => {
     expect(parseMetricsAiCredits(42.5)).toEqual({ used: 42.5, source: 'metrics' })
-    expect(parseMetricsAiCredits(0)).toBeUndefined()
+    expect(parseMetricsAiCredits(0)).toEqual({ used: 0, source: 'metrics' })
+    expect(parseMetricsAiCredits(undefined)).toBeUndefined()
   })
 
-  test('mergeUserAiCredits prefers billing but keeps metrics as fallback', () => {
+  test('mergeUserAiCredits prefers billing totals and ignores billing 403 when usage credits exist', () => {
     const metrics = parseMetricsAiCredits(10)!
     const billing = { used: 12, netAmount: 1.2, source: 'billing' as const }
     expect(mergeUserAiCredits(metrics, billing)).toEqual(billing)
     expect(mergeUserAiCredits(metrics, undefined)).toEqual(metrics)
     expect(mergeUserAiCredits(undefined, billing)).toEqual(billing)
+    const billingError = {
+      used: 0,
+      source: 'error' as const,
+      httpStatus: 403,
+      errorReason: 'Forbidden'
+    }
+    expect(mergeUserAiCredits(metrics, billingError)).toEqual(metrics)
+    expect(mergeUserAiCredits(undefined, billingError)).toBeUndefined()
   })
 
   test('isServerSideTelemetryUser detects activity without breakdown rows', () => {

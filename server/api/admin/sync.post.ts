@@ -4,9 +4,16 @@
  */
 
 import { syncMetricsForDate, syncMetricsForDateRange, syncGaps, syncBulk } from '../../services/sync-service';
+import { startYearBackfill } from '../../services/history-backfill';
 import { clearFailedSyncsForScope, getFailedSyncsForScope } from '../../storage/sync-storage';
 import { Options } from '@/model/Options';
 import { isMockMode } from '../../services/github-copilot-usage-api-mock';
+
+function rethrowHttpError(error: unknown): void {
+  if (error && typeof error === 'object' && 'statusCode' in error) {
+    throw error;
+  }
+}
 
 export default defineEventHandler(async (event) => {
   const logger = console;
@@ -22,8 +29,8 @@ export default defineEventHandler(async (event) => {
   const params = { ...query, ...body };
 
   try {
-    // Build options from request
-    const options = Options.fromQuery(params);
+    // Build options from request (runtime public fills org/scope when the body is just `{ action }`)
+    const options = Options.fromQuery(params, useRuntimeConfig(event).public);
 
     // Validate scope configuration
     const validation = options.validate();
@@ -184,6 +191,39 @@ export default defineEventHandler(async (event) => {
         return { action: 'clear-failed', removed };
       }
 
+      case 'backfill-year': {
+        const scope = options.scope === 'enterprise' ? 'enterprise' : 'organization';
+        const identifier = options.githubOrg || options.githubEnt || 'unknown';
+        logger.info(`Starting year backfill for ${scope}:${identifier}`);
+
+        const started = startYearBackfill({
+          scope,
+          identifier,
+          headers,
+          teamSlug: options.githubTeam,
+          githubOrg: options.githubOrg,
+          githubEnt: options.githubEnt,
+        });
+
+        if (!started.ok) {
+          throw createError({
+            statusCode: 409,
+            statusMessage: 'A backfill job is already running for this organization',
+            data: {
+              error: 'A backfill job is already running for this organization',
+              jobId: started.jobId,
+            },
+          });
+        }
+
+        return {
+          action: 'backfill-year',
+          jobId: started.jobId,
+          since: started.since,
+          until: started.until,
+        };
+      }
+
       default:
         throw createError({
           statusCode: 400,
@@ -192,6 +232,7 @@ export default defineEventHandler(async (event) => {
     }
 
   } catch (error: unknown) {
+    rethrowHttpError(error);
     logger.error('Error in sync endpoint:', error);
     const errorMessage = error instanceof Error ? error.message : String(error);
     throw createError({

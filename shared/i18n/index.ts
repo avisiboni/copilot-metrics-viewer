@@ -30,6 +30,7 @@ const TAB_KEYS: Record<string, string> = {
   'usage & billing': 'tabs.usageBilling',
   'seat analysis': 'tabs.seatAnalysis',
   'api response': 'tabs.apiResponse',
+  'usage report': 'tabs.usageReport',
 }
 
 export function translateTab(tab: string, t: TranslateFn): string {

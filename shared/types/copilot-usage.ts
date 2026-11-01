@@ -170,8 +170,12 @@ export interface UserAiCredits {
   /** Net USD for AI credit usage when returned by billing API. */
   netAmount?: number;
   exceedsQuota?: boolean;
-  /** metrics = usage metrics report `ai_credits_used`; billing = billing API; unavailable = not loaded */
-  source: 'metrics' | 'billing' | 'unavailable';
+  /** metrics = usage metrics report `ai_credits_used`; billing = billing API; unavailable = not loaded; error = per-user billing call failed */
+  source: 'metrics' | 'billing' | 'unavailable' | 'error';
+  /** HTTP status when the per-user billing fetch failed (e.g. 403). */
+  httpStatus?: number;
+  /** Short reason from GitHub or the billing client when the per-user fetch failed. */
+  errorReason?: string;
 }
 
 export interface UserUsageRecord {
@@ -200,6 +204,10 @@ export interface UserUsageRecord {
   used_copilot_coding_agent?: boolean;
   /** Per-user AI credits from usage metrics reports (June 2026+). */
   ai_credits_used?: number;
+  /** True when this row was added from assigned seats with no usage-report activity. */
+  assigned_seat?: boolean;
+  /** True when the user had Copilot usage in range but is no longer in the current seat list. */
+  seat_removed?: boolean;
   ai_adoption_phase?: AiAdoptionPhase;
   totals_by_feature?: UsageFeatureTotal[];
   totals_by_ide?: UsageIdeTotal[];
