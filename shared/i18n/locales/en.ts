@@ -671,6 +671,7 @@ const en: MessageTree = {
     chat: 'Chat',
     cli: 'CLI',
     codingAgent: 'Coding agent',
+    clients: 'Tools (model requests)',
     serverSideTelemetryHint:
       'This user appears active from server-side telemetry; feature and model breakdowns may be empty until richer telemetry is available.',
     noBreakdown: 'No model or feature breakdown for this user in the report window.',

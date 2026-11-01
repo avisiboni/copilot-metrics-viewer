@@ -154,6 +154,19 @@
           </v-col>
         </v-row>
 
+        <div v-if="clientRows.length" class="mb-4">
+          <div class="text-caption text-medium-emphasis mb-1">{{ t('userDetail.clients') }}</div>
+          <v-chip
+            v-for="row in clientRows"
+            :key="row.client"
+            size="small"
+            variant="outlined"
+            class="mr-2 mb-1"
+          >
+            {{ row.client }} · {{ row.request_count }}
+          </v-chip>
+        </div>
+
         <BrandDismissibleAlert
           v-if="serverSideTelemetryOnly"
           type="info"
@@ -496,6 +509,17 @@ export default defineComponent({
       }
     })
 
+    const clientRows = computed(() =>
+      [...(props.user?.totals_by_client || [])]
+        .filter((row) => usageNumber(row.request_count) > 0 || usageNumber(row.session_count) > 0)
+        .sort((a, b) => usageNumber(b.request_count) - usageNumber(a.request_count))
+        .slice(0, 8)
+        .map((row) => ({
+          client: String(row.client || 'other'),
+          request_count: usageNumber(row.request_count)
+        }))
+    )
+
     const hasChartData = computed(
       () =>
         Boolean(modelChartData.value || featureChartData.value || modelFeatureChartData.value)
@@ -526,6 +550,7 @@ export default defineComponent({
       featureChartData,
       modelFeatureChartData,
       activityChartData,
+      clientRows,
       hasChartData,
       serverSideTelemetryOnly,
       barChartOptions,

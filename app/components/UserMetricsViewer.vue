@@ -703,6 +703,7 @@ export default defineComponent({
       ai_adoption_phase: row.ai_adoption_phase,
       totals_by_model_feature: row.totals_by_model_feature,
       totals_by_feature: row.totals_by_feature,
+      totals_by_client: row.totals_by_client,
       premium_credits: row.premium_credits,
       ai_credits: row.ai_credits
     });

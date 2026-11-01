@@ -194,6 +194,12 @@ export interface UserDayRecord {
   totals_by_cli?: UserCliTotals;
   /** AI adoption phase observed on this day. */
   ai_adoption_phase?: AiAdoptionPhase;
+  /** Model requests from tools outside the IDE (OpenCode, Claude Code, Codex, …). */
+  totals_by_client?: Array<{
+    client: string
+    request_count?: number
+    session_count?: number
+  }>;
 }
 
 /** Per-user IDE usage totals */

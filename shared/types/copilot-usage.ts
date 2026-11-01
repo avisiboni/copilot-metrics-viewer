@@ -97,6 +97,23 @@ export interface AiAdoptionPhaseAggregate {
   medianMinutesToMerge?: number
 }
 
+/** Model traffic from a non-IDE client (OpenCode, Claude Code, Codex, CLI, …). */
+export interface UsageClientTotal {
+  client: string
+  request_count?: number
+  session_count?: number
+  token_usage?: {
+    prompt_tokens?: number
+    output_tokens?: number
+    avg_tokens_per_request?: number
+  }
+  totals_by_model?: Array<{
+    model?: string
+    request_count?: number
+    model_selection_mode?: string
+  }>
+}
+
 export interface UsageCliTotals {
   session_count?: number;
   request_count?: number;
@@ -134,6 +151,7 @@ export interface UsageDayRecord {
   loc_added_sum?: number;
   loc_deleted_sum?: number;
   totals_by_ide?: UsageIdeTotal[];
+  totals_by_client?: UsageClientTotal[];
   totals_by_feature?: UsageFeatureTotal[];
   totals_by_language_feature?: UsageLanguageFeatureTotal[];
   totals_by_model_feature?: UsageModelFeatureTotal[];
@@ -213,6 +231,7 @@ export interface UserUsageRecord {
   totals_by_ide?: UsageIdeTotal[];
   totals_by_model_feature?: UsageModelFeatureTotal[];
   totals_by_language_model?: UsageModelFeatureTotal[];
+  totals_by_client?: UsageClientTotal[];
 }
 
 export interface CopilotBillingSettings {

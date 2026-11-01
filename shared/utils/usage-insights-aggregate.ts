@@ -12,6 +12,7 @@ import type {
 import type {
   AiAdoptionPhase,
   AiAdoptionPhaseAggregate,
+  UsageClientTotal,
   UsageFeatureTotal,
   UsageModelFeatureTotal,
   UserTeamRecord,
@@ -62,6 +63,26 @@ function mergeFeatureTotals(
   return Array.from(map.values())
 }
 
+function mergeClientTotals(
+  target: UsageClientTotal[],
+  source: UsageClientTotal[] | undefined
+): UsageClientTotal[] {
+  const map = new Map<string, UsageClientTotal>()
+  for (const row of [...target, ...(source || [])]) {
+    const client = String(row.client || 'other')
+    const existing = map.get(client)
+    if (!existing) {
+      map.set(client, { ...row, client })
+      continue
+    }
+    existing.request_count = usageNumber(existing.request_count) + usageNumber(row.request_count)
+    existing.session_count = usageNumber(existing.session_count) + usageNumber(row.session_count)
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => usageNumber(b.request_count) - usageNumber(a.request_count)
+  )
+}
+
 function mergeModelTotals(
   target: UsageModelFeatureTotal[],
   source: UsageModelFeatureTotal[] | undefined
@@ -99,6 +120,7 @@ export function consolidateUserRecords(rows: UserUsageRecord[]): UserUsageRecord
         totals_by_feature: [...(row.totals_by_feature || [])],
         totals_by_model_feature: [...(row.totals_by_model_feature || [])],
         totals_by_language_model: [...(row.totals_by_language_model || [])],
+        totals_by_client: [...(row.totals_by_client || [])],
         ai_adoption_phase: row.ai_adoption_phase
       })
       continue
@@ -146,6 +168,10 @@ export function consolidateUserRecords(rows: UserUsageRecord[]): UserUsageRecord
       existing.totals_by_language_model || [],
       row.totals_by_language_model
     )
+    existing.totals_by_client = mergeClientTotals(
+      existing.totals_by_client || [],
+      row.totals_by_client
+    )
   }
 
   return Array.from(byUser.values())
@@ -184,6 +210,9 @@ export function mapFullUserRecord(record: Record<string, unknown>): UserUsageRec
     totals_by_ide: Array.isArray(record.totals_by_ide)
       ? record.totals_by_ide as UserUsageRecord['totals_by_ide']
       : undefined,
+    totals_by_client: Array.isArray(record.totals_by_client)
+      ? record.totals_by_client as UserUsageRecord['totals_by_client']
+      : undefined,
     totals_by_model_feature: Array.isArray(record.totals_by_model_feature)
       ? record.totals_by_model_feature as UserUsageRecord['totals_by_model_feature']
       : undefined,
@@ -221,7 +250,8 @@ export function buildUserLeaderboard(users: UserUsageRecord[]): UserUsageLeaderb
         ai_adoption_phase: user.ai_adoption_phase,
         ai_credits: user.ai_credits,
         totals_by_model_feature: user.totals_by_model_feature,
-        totals_by_feature: user.totals_by_feature
+        totals_by_feature: user.totals_by_feature,
+        totals_by_client: user.totals_by_client
       }
     })
     .sort((a, b) => b.interactions - a.interactions)

@@ -172,6 +172,9 @@ function mapUserRecord(record: Record<string, unknown>): UserUsageRecord {
     totals_by_language_model: Array.isArray(record.totals_by_language_model)
       ? record.totals_by_language_model as UserUsageRecord['totals_by_language_model']
       : undefined,
+    totals_by_client: Array.isArray(record.totals_by_client)
+      ? record.totals_by_client as UserUsageRecord['totals_by_client']
+      : undefined,
     ai_adoption_phase: parseAiAdoptionPhase(record.ai_adoption_phase)
   };
 }
