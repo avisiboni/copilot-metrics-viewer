@@ -59,6 +59,14 @@ const he: MessageTree = {
     seatAnalysis: 'ניתוח מושבים',
     apiResponse: 'תגובת API',
     usageReport: 'דוח שימושיות',
+    myUsage: 'השימוש שלי',
+    billing: 'חיוב',
+  },
+  banner: {
+    dismiss: 'סגור',
+  },
+  usageAdmin: {
+    ownRowOnly: 'מוצגת רק השורה שלך. מנהל יכול לאפשר צפייה רחבה יותר באמצעות NUXT_USAGE_ADMINS.',
   },
   usageReport: {
     title: 'דוח שימושיות',

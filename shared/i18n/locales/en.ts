@@ -59,6 +59,14 @@ const en: MessageTree = {
     seatAnalysis: 'Seat analysis',
     apiResponse: 'API response',
     usageReport: 'Usage report',
+    myUsage: 'My usage',
+    billing: 'Billing',
+  },
+  banner: {
+    dismiss: 'Dismiss',
+  },
+  usageAdmin: {
+    ownRowOnly: 'You can see only your own row. An administrator can grant broader access with NUXT_USAGE_ADMINS.',
   },
   usageReport: {
     title: 'Usage report',

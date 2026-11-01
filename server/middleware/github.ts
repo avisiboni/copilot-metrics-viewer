@@ -1,4 +1,5 @@
 import { authenticateAndGetGitHubHeaders } from '../modules/authentication';
+import { isDbConfigured } from '../storage/db-config';
 
 type Scope = 'org' | 'ent';
 
@@ -34,7 +35,7 @@ export default defineEventHandler(async (event) => {
 
     const healthCheckPaths = ['/api/health', '/api/live', '/api/ready'];
     // Skip authentication for non-API routes, health checks, auth session, AI chat, and org picker
-    if (!url.startsWith('/api/') || healthCheckPaths.includes(url) || url.startsWith('/api/_auth/') || url.startsWith('/api/ai/') || url.startsWith('/api/installations') || url.startsWith('/api/msal/')) {
+    if (!url.startsWith('/api/') || healthCheckPaths.includes(url) || url.startsWith('/api/_auth/') || url.startsWith('/api/auth/') || url.startsWith('/api/ai/') || url.startsWith('/api/installations') || url.startsWith('/api/msal/')) {
         return;
     }
 
@@ -68,7 +69,7 @@ export default defineEventHandler(async (event) => {
 
     // When historical mode is enabled, metrics come from DB — auth is optional
     // (the handler will request auth only if it needs to sync from the API)
-    const historicalMode = process.env.ENABLE_HISTORICAL_MODE === 'true';
+    const historicalMode = process.env.ENABLE_HISTORICAL_MODE === 'true' || isDbConfigured();
     if (historicalMode && (url.startsWith('/api/metrics') || url.startsWith('/api/seats') || url.startsWith('/api/user-metrics') || url.startsWith('/api/usage-report'))) {
         try {
             event.context.headers = await authenticateAndGetGitHubHeaders(event);

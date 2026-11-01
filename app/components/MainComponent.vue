@@ -147,6 +147,21 @@
         </template>
       </AuthState>
 
+      <v-banner
+        v-if="showAnnouncementBanner"
+        color="info"
+        icon="mdi-information"
+        lines="two"
+        class="announcement-banner"
+      >
+        <v-banner-text>
+          <span style="white-space: pre-line">{{ announcementMessage }}</span>
+        </v-banner-text>
+        <template #actions>
+          <v-btn :text="t('banner.dismiss')" @click="dismissAnnouncement" />
+        </template>
+      </v-banner>
+
       <div v-show="!apiError" class="app-shell__body">
         <BrandPageSkeleton
           v-if="showTabSkeleton"
@@ -219,6 +234,17 @@
                   :date-range="dateRange"
                 />
                 <InviteMembersViewer v-if="item === 'invite members'" />
+                <MyUsageViewer
+                  v-if="item === 'my usage'"
+                  :date-range-description="dateRangeDescription"
+                  :query-params="myUsageQueryParams"
+                />
+                <BillingCreditsViewer
+                  v-if="item === 'billing' && billingEnabled"
+                  :query-params="myUsageQueryParams"
+                  :date-range-description="dateRangeDescription"
+                />
+                <BillingNotConfigured v-else-if="item === 'billing'" />
                 <ApiResponse
                   v-if="item === 'api response'"
                   :metrics="metrics"
@@ -229,7 +255,7 @@
             </keep-alive>
           </v-window-item>
           <BrandDismissibleAlert
-            v-show="tab !== 'invite members' && tab !== 'usage report' && ((metricsReady && metrics.length == 0 && tab !== 'seat analysis') || (seatsReady && seats.length == 0 && tab === 'seat analysis'))"
+            v-show="tab !== 'invite members' && tab !== 'usage report' && tab !== 'my usage' && tab !== 'billing' && ((metricsReady && metrics.length == 0 && tab !== 'seat analysis') || (seatsReady && seats.length == 0 && tab === 'seat analysis'))"
             type="warning"
             density="compact"
             wrapper-class="ma-3"
@@ -274,6 +300,9 @@ import UserMetricsViewer from './UserMetricsViewer.vue'
 import UsageBillingViewer from './UsageBillingViewer.vue'
 import InviteMembersViewer from './InviteMembersViewer.vue'
 import UsageReportViewer from './UsageReportViewer.vue'
+import MyUsageViewer from './MyUsageViewer.vue'
+import BillingCreditsViewer from './BillingCreditsViewer.vue'
+import BillingNotConfigured from './BillingNotConfigured.vue'
 import BrandPageSkeleton from './BrandPageSkeleton.vue'
 import BrandDismissibleAlert from './BrandDismissibleAlert.vue'
 import AiChatPanel from './AiChatPanel.vue'
@@ -305,6 +334,8 @@ const TAB_ICONS: Record<string, string> = {
   'usage & billing': 'mdi-currency-usd',
   'seat analysis': 'mdi-seat-outline',
   'invite members': 'mdi-account-plus-outline',
+  'my usage': 'mdi-account-circle-outline',
+  billing: 'mdi-credit-card-outline',
   'api response': 'mdi-code-json'
 };
 
@@ -323,6 +354,9 @@ export default defineNuxtComponent({
     UsageBillingViewer,
     InviteMembersViewer,
     UsageReportViewer,
+    MyUsageViewer,
+    BillingCreditsViewer,
+    BillingNotConfigured,
     BrandPageSkeleton,
     BrandDismissibleAlert,
     AiChatPanel
@@ -333,7 +367,7 @@ export default defineNuxtComponent({
     },
     showTabSkeleton() {
       if (this.signInRequired) return false;
-      if (this.tab === 'invite members' || this.tab === 'usage report') return false;
+      if (this.tab === 'invite members' || this.tab === 'usage report' || this.tab === 'my usage' || this.tab === 'billing') return false;
       if (tabUsesSeatsLoading(this.tab)) {
         return !this.seatsReady;
       }
@@ -342,9 +376,15 @@ export default defineNuxtComponent({
       }
       return false;
     },
+    announcementMessage(): string {
+      return (this.config?.public?.announcementMessage as string) || '';
+    },
+    showAnnouncementBanner(): boolean {
+      return !!this.announcementMessage && !this.announcementDismissed;
+    },
     showTabContent() {
       if (this.showTabSkeleton) return false;
-      if (this.tab === 'invite members' || this.tab === 'usage report') return true;
+      if (this.tab === 'invite members' || this.tab === 'usage report' || this.tab === 'my usage' || this.tab === 'billing') return true;
       if (this.tab === 'seat analysis') {
         return this.seatsReady;
       }
@@ -357,6 +397,14 @@ export default defineNuxtComponent({
       this.metrics = [];
       this.seats = [];
       clear();
+    },
+    dismissAnnouncement() {
+      this.announcementDismissed = true;
+      if (import.meta.client) {
+        try {
+          sessionStorage.setItem('announcementDismissed', this.announcementMessage);
+        } catch { /* sessionStorage unavailable */ }
+      }
     },
     tabLink(tab: string) {
       return {
@@ -524,8 +572,12 @@ export default defineNuxtComponent({
         'usage insights',
         'languages',
         'editors',
+        'my usage',
+        'billing',
         'api response',
       ],
+      announcementDismissed: false,
+      billingEnabled: true,
       tab: null,
       dateRangeDescription: '',
       metricsReady: false,
@@ -552,6 +604,26 @@ export default defineNuxtComponent({
     }
 
     this.config = useRuntimeConfig();
+
+    if (import.meta.client && this.announcementMessage) {
+      try {
+        const dismissed = sessionStorage.getItem('announcementDismissed');
+        if (dismissed === this.announcementMessage) {
+          this.announcementDismissed = true;
+        }
+      } catch { /* sessionStorage unavailable */ }
+    }
+
+    const isMocked = isEnvTruthy(this.config.public.isDataMocked);
+    const authRequired = this.config.public.requireAuth
+      || this.config.public.usingGithubAuth
+      || this.config.public.isPublicApp
+      || !!this.config.public.authProviders;
+    if (!authRequired && !isMocked) {
+      this.tabItems = this.tabItems.filter((tabName: string) => tabName !== 'my usage');
+    }
+    this.tabItems = this.tabItems.filter((tabName: string) => tabName !== 'billing');
+
     this.tabItems = applyHiddenTabs(
       this.tabItems,
       String(this.config.public.hiddenTabs || '')
@@ -563,6 +635,20 @@ export default defineNuxtComponent({
     this.syncTabFromRoute();
   },
   async mounted() {
+    try {
+      const probe = await $fetch<{ isUsageAdmin: boolean; billingEnabled?: boolean }>('/api/auth/usage-admin');
+      this.billingEnabled = probe?.billingEnabled !== false;
+      const shouldShowBilling = !this.billingEnabled || !!probe?.isUsageAdmin;
+      if (shouldShowBilling && !this.tabItems.includes('billing')) {
+        const apiIdx = this.tabItems.indexOf('api response');
+        if (apiIdx >= 0) this.tabItems.splice(apiIdx, 0, 'billing');
+        else this.tabItems.push('billing');
+        this.tabItems = applyHiddenTabs(this.tabItems, String(this.config?.public?.hiddenTabs || ''));
+      }
+    } catch {
+      // Probe failures leave Billing hidden.
+    }
+
     this.unwatchTabQuery = this.$watch(
       () => this.route.query.tab,
       () => {
@@ -712,6 +798,11 @@ export default defineNuxtComponent({
       sidebarOpen.value = true;
     };
 
+    const myUsageQueryParams = computed(() => {
+      const options = Options.fromRoute(route, dateRange.value.since, dateRange.value.until);
+      return options.toParams();
+    });
+
     const aiChatQueryParams = computed(() => {
       const options = Options.fromRoute(route, dateRange.value.since, dateRange.value.until);
       return {
@@ -750,6 +841,7 @@ export default defineNuxtComponent({
       expandSidebar,
       collapseSidebarToRail,
       config,
+      myUsageQueryParams,
       aiChatQueryParams,
       dataRange,
       fetchDataRange,

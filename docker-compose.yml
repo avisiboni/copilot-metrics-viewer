@@ -21,7 +21,7 @@
 #     → Open http://localhost:3000/orgs/your-org
 #
 #   Run the app with historical mode (DB-backed, sync-on-miss):
-#     # Prefer loading from .env (ENABLE_HISTORICAL_MODE + NUXT_PUBLIC_ENABLE_HISTORICAL_MODE)
+#     # ENABLE_HISTORICAL_MODE + NUXT_PUBLIC_ENABLE_HISTORICAL_MODE, or DATABASE_URL
 #     docker compose up -d db web
 #     → Open http://localhost:3000/orgs/your-org
 #
@@ -56,18 +56,21 @@
 #   NUXT_PUBLIC_IS_DATA_MOCKED  — "true" for mock data, "false" for real API
 #   NUXT_GITHUB_TOKEN           — GitHub PAT (fine-grained, "Copilot metrics" permission)
 #   ENABLE_HISTORICAL_MODE              — "true" to read from DB with sync-on-miss (server)
-#   NUXT_PUBLIC_ENABLE_HISTORICAL_MODE  — "true" to enable historical UI (Teams, long date range)
+#   NUXT_PUBLIC_ENABLE_HISTORICAL_MODE  — "true" to enable historical UI
+#   NUXT_GITHUB_BILLING_TOKEN           — classic PAT for billing JSON + CSV ingest
+#   NUXT_BILLING_ENTERPRISE             — enterprise slug for billing reports
+#   NUXT_USAGE_ADMINS                   — opt-in logins that may see other users' rows
 #   SYNC_SINCE / SYNC_UNTIL             — optional YYYY-MM-DD backfill range for sync service
 #   USE_LEGACY_API                      — set to "true" to use deprecated /copilot/metrics endpoint
 #   NUXT_SESSION_PASSWORD               — Session secret (min 32 chars, auto-set below)
-#   DATABASE_URL                        — PostgreSQL connection string (auto-set for docker-compose)
+#   DATABASE_URL                        — PostgreSQL connection string (also enables historical mode)
 #
 # =============================================================================
 
 services:
   # ─── Database ────────────────────────────────────────────────────────────
   # PostgreSQL for persistent metrics storage.
-  # Used by: web (when ENABLE_HISTORICAL_MODE=true), sync service.
+  # Used by: web (when DATABASE_URL is set — historical mode), sync service.
   # Data persisted in the postgres_data volume.
   db:
     image: postgres:15-alpine
@@ -91,7 +94,7 @@ services:
   # Modes:
   #   - Mock data:       IS_DATA_MOCKED=true (default, no token needed)
   #   - Direct API:      IS_DATA_MOCKED=false, token required
-  #   - Historical (DB): IS_DATA_MOCKED=false, ENABLE_HISTORICAL_MODE=true
+  #   - Historical (DB): IS_DATA_MOCKED=false, DATABASE_URL set
   #                      Reads from PostgreSQL, auto-syncs missing data from API.
   web:
     build:
@@ -112,22 +115,30 @@ services:
       - USE_LEGACY_API=${USE_LEGACY_API:-false}
       - ENABLE_HISTORICAL_MODE=${ENABLE_HISTORICAL_MODE:-false}
       - NUXT_PUBLIC_ENABLE_HISTORICAL_MODE=${NUXT_PUBLIC_ENABLE_HISTORICAL_MODE:-false}
+      - "NUXT_PUBLIC_HIDDEN_TABS=${NUXT_PUBLIC_HIDDEN_TABS:-my usage,billing}"
+      - NUXT_PUBLIC_ANNOUNCEMENT_MESSAGE=${NUXT_PUBLIC_ANNOUNCEMENT_MESSAGE:-}
       # GitHub token — required unless using mock data
       - NUXT_GITHUB_TOKEN=${NUXT_GITHUB_TOKEN:-}
-      # PostgreSQL — used when ENABLE_HISTORICAL_MODE=true
+      # GitHub OAuth — required for OAuth login flow (optional)
+      - NUXT_OAUTH_GITHUB_CLIENT_ID=${NUXT_OAUTH_GITHUB_CLIENT_ID}
+      - NUXT_OAUTH_GITHUB_CLIENT_SECRET=${NUXT_OAUTH_GITHUB_CLIENT_SECRET}
+      - NUXT_PUBLIC_USING_GITHUB_AUTH=${NUXT_PUBLIC_USING_GITHUB_AUTH:-false}
+      # Billing
+      - NUXT_USAGE_ADMINS=${NUXT_USAGE_ADMINS:-}
+      - NUXT_BILLING_ENTERPRISE=${NUXT_BILLING_ENTERPRISE:-}
+      - NUXT_GITHUB_BILLING_TOKEN=${NUXT_GITHUB_BILLING_TOKEN:-}
+      # PostgreSQL — setting DATABASE_URL enables historical mode automatically.
+      # Comment out this line (or unset the var) to run in live-API mode without a DB.
       - DATABASE_URL=postgresql://metrics_user:metrics_password@db:5432/copilot_metrics
-      # Disable built-in scheduled sync (run separately via sync service)
-      - SYNC_ENABLED=false
       - NUXT_PUBLIC_PREMIUM_CREDITS_FETCH_ENABLED=${NUXT_PUBLIC_PREMIUM_CREDITS_FETCH_ENABLED:-false}
       - NUXT_PUBLIC_AI_CREDITS_FETCH_ENABLED=${NUXT_PUBLIC_AI_CREDITS_FETCH_ENABLED:-true}
       - NUXT_PUBLIC_ENTERPRISE_PREMIUM_QUOTA=${NUXT_PUBLIC_ENTERPRISE_PREMIUM_QUOTA:-1000}
       - NUXT_PUBLIC_COPILOT_SEAT_UNIT_PRICE=${NUXT_PUBLIC_COPILOT_SEAT_UNIT_PRICE:-0}
       - BILLING_LOOKBACK_MONTHS=${BILLING_LOOKBACK_MONTHS:-12}
+      - BILLING_CSV_DAYS_BACK=${BILLING_CSV_DAYS_BACK:-30}
     depends_on:
       db:
         condition: service_healthy
-    # Note: For mock/direct API without DB you can still run web alone if you
-    # temporarily remove depends_on; historical mode needs db.
 
   # ─── Sync Service ───────────────────────────────────────────────────────
   # Standalone container that downloads metrics from GitHub API and stores
@@ -146,10 +157,12 @@ services:
       - NUXT_PUBLIC_IS_DATA_MOCKED=${NUXT_PUBLIC_IS_DATA_MOCKED:-false}
       - USE_LEGACY_API=${USE_LEGACY_API:-false}
       - DATABASE_URL=postgresql://metrics_user:metrics_password@db:5432/copilot_metrics
-      - SYNC_ENABLED=true
       - SYNC_DAYS_BACK=${SYNC_DAYS_BACK:-28}
       - SYNC_SINCE=${SYNC_SINCE:-}
       - SYNC_UNTIL=${SYNC_UNTIL:-}
+      - NUXT_GITHUB_BILLING_TOKEN=${NUXT_GITHUB_BILLING_TOKEN:-}
+      - NUXT_BILLING_ENTERPRISE=${NUXT_BILLING_ENTERPRISE:-}
+      - BILLING_CSV_DAYS_BACK=${BILLING_CSV_DAYS_BACK:-30}
     depends_on:
       db:
         condition: service_healthy
@@ -196,7 +209,6 @@ services:
       - NUXT_PUBLIC_SCOPE=organization
       - NUXT_PUBLIC_GITHUB_ORG=storage-test-org
       - NUXT_SESSION_PASSWORD=at_least_32_characters_long_password_here
-      - ENABLE_HISTORICAL_MODE=true
       - DATABASE_URL=postgresql://metrics_user:metrics_password@db:5432/copilot_metrics
       - NITRO_PORT=3000
     entrypoint: ["npx", "playwright", "test", "-c", "playwright.docker.config.ts", "--workers", "1", "--grep", "@storage"]
@@ -219,7 +231,6 @@ services:
       - NUXT_PUBLIC_SCOPE=organization
       - NUXT_PUBLIC_GITHUB_ORG=storage-test-org
       - NUXT_SESSION_PASSWORD=at_least_32_characters_long_password_here
-      - ENABLE_HISTORICAL_MODE=true
       - DATABASE_URL=postgresql://metrics_user:metrics_password@db:5432/copilot_metrics
       - NITRO_PORT=3000
     entrypoint: ["npx", "playwright", "test", "-c", "playwright.docker.config.ts", "--workers", "1", "--grep", "@seed"]

@@ -97,6 +97,8 @@ export default defineNuxtConfig({
   },
   runtimeConfig: {
     githubToken: '',
+    githubBillingToken: '',
+    billingEnterprise: '',
     githubApiBaseUrl: '',
     aiToken: '',
     aiModel: 'gpt-4o',
@@ -116,6 +118,8 @@ export default defineNuxtConfig({
     },
     authorizedUsers: '',
     authorizedEmailDomains: '',
+    // Opt-in allowlist (NUXT_USAGE_ADMINS). Empty = no row restriction.
+    usageAdmins: '',
     public: {
       isDataMocked: isEnvTruthy(process.env.NUXT_PUBLIC_IS_DATA_MOCKED),
       scope: 'organization',
@@ -129,8 +133,11 @@ export default defineNuxtConfig({
       isPublicApp: false,
       deployInfo: process.env.NUXT_PUBLIC_DEPLOY_INFO || '',
       useLegacyApi: isEnvTruthy(process.env.USE_LEGACY_API),
-      enableHistoricalMode: isEnvTruthy(process.env.NUXT_PUBLIC_ENABLE_HISTORICAL_MODE),
-      hiddenTabs: process.env.NUXT_PUBLIC_HIDDEN_TABS || '',
+      // Existing deploys set NUXT_PUBLIC_ENABLE_HISTORICAL_MODE. DATABASE_URL also enables it.
+      enableHistoricalMode: isEnvTruthy(process.env.NUXT_PUBLIC_ENABLE_HISTORICAL_MODE) || !!process.env.DATABASE_URL,
+      hiddenTabs: process.env.NUXT_PUBLIC_HIDDEN_TABS !== undefined
+        ? process.env.NUXT_PUBLIC_HIDDEN_TABS
+        : 'my usage,billing',
       enableAiChat: process.env.NUXT_PUBLIC_ENABLE_AI_CHAT === undefined
         ? true
         : isEnvTruthy(process.env.NUXT_PUBLIC_ENABLE_AI_CHAT),
@@ -138,7 +145,6 @@ export default defineNuxtConfig({
       entraTenantId: process.env.NUXT_PUBLIC_ENTRA_TENANT_ID || '',
       enterprisePremiumQuota: Number(process.env.NUXT_PUBLIC_ENTERPRISE_PREMIUM_QUOTA) || 1000,
       aiCreditsMonthlyQuota: Number(process.env.NUXT_PUBLIC_AI_CREDITS_MONTHLY_QUOTA) || 0,
-      // Default $18 = current GitHub Copilot seat list for this org; override via env.
       copilotSeatUnitPrice: process.env.NUXT_PUBLIC_COPILOT_SEAT_UNIT_PRICE !== undefined
         ? Number(process.env.NUXT_PUBLIC_COPILOT_SEAT_UNIT_PRICE) || 0
         : 18,
@@ -149,9 +155,7 @@ export default defineNuxtConfig({
       aiCreditsFetchEnabled: process.env.NUXT_PUBLIC_AI_CREDITS_FETCH_ENABLED === undefined
         ? true
         : isEnvTruthy(process.env.NUXT_PUBLIC_AI_CREDITS_FETCH_ENABLED),
-      /** Show AI adoption cohort panel, chips, and related UI (hidden by default). */
       showAiAdoptionCohorts: isEnvTruthy(process.env.NUXT_PUBLIC_SHOW_AI_ADOPTION_COHORTS),
-      /** Hide Agent first / Multi-agent adoption phases when org only uses IDE (no CLI, cloud agent, etc.). */
       adoptionIdeOnly: isEnvTruthy(process.env.NUXT_PUBLIC_ADOPTION_IDE_ONLY),
       brandLogoPath: process.env.NUXT_PUBLIC_BRAND_LOGO_PATH || APP_BRANDING_DEFAULTS.logoPath,
       brandLogoAlt: process.env.NUXT_PUBLIC_BRAND_LOGO_ALT || APP_BRANDING_DEFAULTS.logoAlt,
@@ -159,6 +163,7 @@ export default defineNuxtConfig({
       brandMetaDescription: process.env.NUXT_PUBLIC_BRAND_META_DESCRIPTION || APP_BRANDING_DEFAULTS.metaDescription,
       brandFooterProjectUrl: process.env.NUXT_PUBLIC_BRAND_FOOTER_PROJECT_URL || APP_BRANDING_DEFAULTS.footerProjectUrl,
       brandFaviconPath: process.env.NUXT_PUBLIC_BRAND_FAVICON_PATH || APP_BRANDING_DEFAULTS.faviconPath,
+      announcementMessage: process.env.NUXT_PUBLIC_ANNOUNCEMENT_MESSAGE || '',
     }
   }
 })

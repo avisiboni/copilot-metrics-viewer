@@ -3,6 +3,7 @@ import { readFileSync } from 'fs';
 import { Options } from '@/model/Options';
 import { resolve } from 'path';
 import { getLatestSeats } from '../storage/seats-storage';
+import { isDbConfigured } from '../storage/db-config';
 import { filterSeatsByTeamMembers } from '../utils/seats-filter';
 import { findNodeInTree, collectNodeAndDescendants, normalizeUPNtoLogin } from '../utils/entra-mock-tree';
 import type { MockTreeNode } from '../utils/entra-mock-tree';
@@ -10,6 +11,11 @@ import {
   enrichSeatsWithOrgDirectory,
   fetchOrgMemberDirectory,
 } from '../../shared/utils/org-member-directory';
+import { restrictUserRowsToSelf } from '../utils/restrict-user-rows';
+import { isUsageAdminForEvent } from '../utils/usage-admin';
+import { requireTeamMembershipOrAdmin } from '../utils/team-membership';
+import { deduplicateSeats, paginateSeats, normalizeTeamMember } from '../utils/seats-dedup';
+import type { H3Event, EventHandlerRequest } from 'h3';
 
 /** UI page size cap — GitHub API max is 100, so 300 = 3 GitHub calls per page. */
 const UI_MAX_PER_PAGE = 300;
@@ -146,69 +152,19 @@ export async function fetchAllTeamMembers(options: Options, headers: HeadersInit
 }
 
 /**
- * Normalize a team member response item into {login, id}.
- * Handles both flat user objects and potentially nested membership objects.
+ * Apply the issue-#398 self-only restriction to a seat list BEFORE pagination
+ * so non-admin callers see consistent pages (their own row on page 1, then
+ * empty). Admins and mock-mode callers pass through unchanged.
  */
-function normalizeTeamMember(item: Record<string, unknown>): TeamMember | null {
-  // Flat user object (standard shape from both /members and /memberships)
-  if (typeof item.login === 'string' && typeof item.id === 'number') {
-    return item as TeamMember;
-  }
-  // Nested membership object (defensive: { user: { login, id } })
-  if (item.user && typeof item.user === 'object') {
-    const user = item.user as Record<string, unknown>;
-    if (typeof user.login === 'string' && typeof user.id === 'number') {
-      return user as TeamMember;
-    }
-  }
-  return null;
-}
-
-/**
- * Deduplicates seats by user ID, keeping the seat with the most recent activity.
- * This handles enterprise scenarios where users are assigned to multiple organizations.
- * @param seats Array of seats to deduplicate
- * @returns Array of unique seats
- */
-function deduplicateSeats(seats: Seat[]): Seat[] {
-  const uniqueSeats = new Map<number, Seat>();
-
-  for (const seat of seats) {
-    // Skip seats with invalid user ID
-    if (!seat.id || seat.id === 0) {
-      continue;
-    }
-
-    const existingSeat = uniqueSeats.get(seat.id);
-    if (!existingSeat) {
-      uniqueSeats.set(seat.id, seat);
-    } else {
-      // Keep the seat with more recent activity, treating null as earliest date
-      const seatActivity = seat.last_activity_at || '1970-01-01T00:00:00Z';
-      const existingActivity = existingSeat.last_activity_at || '1970-01-01T00:00:00Z';
-
-      if (seatActivity > existingActivity) {
-        uniqueSeats.set(seat.id, seat);
-      }
-    }
-  }
-
-  return Array.from(uniqueSeats.values());
-}
-
-/** Build a SeatsApiResponse given a fully-resolved seat list and pagination params. */
-function paginateSeats(allSeats: Seat[], page: number, perPage: number): SeatsApiResponse {
-  const total_seats = allSeats.length;
-  const total_pages = Math.max(1, Math.ceil(total_seats / perPage));
-  const safePage = Math.min(Math.max(1, page), total_pages);
-  const start = (safePage - 1) * perPage;
-  return {
-    seats: allSeats.slice(start, start + perPage),
-    total_seats,
-    page: safePage,
-    per_page: perPage,
-    total_pages,
-  };
+async function restrictSeatsAndPaginate(
+  event: H3Event<EventHandlerRequest>,
+  allSeats: Seat[],
+  page: number,
+  perPage: number,
+  opts: { isMocked?: boolean } = {}
+): Promise<SeatsApiResponse> {
+  const restricted = await restrictUserRowsToSelf(event, allSeats, opts);
+  return paginateSeats(restricted, page, perPage);
 }
 
 async function enrichSeatsWithEmails(
@@ -231,15 +187,18 @@ async function enrichSeatsWithEmails(
 }
 
 async function respondWithSeats(
+  event: H3Event<EventHandlerRequest>,
   seats: Seat[],
   page: number,
   perPage: number,
   options: Options,
   headers: Headers | undefined,
-  logger: Console
+  logger: Console,
+  opts: { isMocked?: boolean } = {}
 ): Promise<SeatsApiResponse> {
   const enriched = await enrichSeatsWithEmails(seats, options, headers, logger);
-  return paginateSeats(enriched, page, perPage);
+  const restricted = await restrictUserRowsToSelf(event, enriched, opts);
+  return paginateSeats(restricted, page, perPage);
 }
 
 export default defineEventHandler(async (event) => {
@@ -247,6 +206,15 @@ export default defineEventHandler(async (event) => {
   const logger = console;
   const query = getQuery(event);
   const options = Options.fromQuery(query);
+
+  // GDPR / issue #398 — non-admins may only query teams they belong to.
+  // No-op for admins, PAT-mode operators, and queries without ?githubTeam.
+  await requireTeamMembershipOrAdmin(
+    event,
+    (options.scope || 'organization') as 'organization' | 'enterprise' | 'team-organization' | 'team-enterprise',
+    options.githubOrg,
+    options.githubTeam,
+  );
 
   // ── Parse UI pagination params ───────────────────────────────────────────
   const uiPage    = Math.max(1, parseInt(String(query.page    ?? '1'),  10) || 1);
@@ -270,12 +238,12 @@ export default defineEventHandler(async (event) => {
       seatsData = filterSeatsByTeamMembers(seatsData, mockMembers);
     }
     logger.info('Using mocked data');
-    return respondWithSeats(seatsData, uiPage, uiPerPage, options, event.context.headers, logger);
+    return respondWithSeats(event, seatsData, uiPage, uiPerPage, options, event.context.headers, logger, { isMocked: true });
   }
 
   if (!event.context.headers?.has('Authorization')) {
     // ── Historical mode without auth — serve from DB ───────────────────────
-    if (process.env.ENABLE_HISTORICAL_MODE === 'true') {
+    if (isDbConfigured()) {
       // Team-scoped requests require fetching team members from GitHub, which
       // needs auth. Without auth we cannot apply the team filter safely.
       if (options.githubTeam) {
@@ -289,14 +257,14 @@ export default defineEventHandler(async (event) => {
       const identifier = options.githubOrg  || options.githubEnt || '';
       const stored = identifier ? await getLatestSeats(scope, identifier) : null;
       const seats  = stored ? deduplicateSeats(stored) : [];
-      return paginateSeats(seats, uiPage, uiPerPage);
+      return restrictSeatsAndPaginate(event, seats, uiPage, uiPerPage);
     }
     logger.error('No Authentication provided');
     throw createError({ statusCode: 401, statusMessage: 'No Authentication provided' });
   }
 
   // ── Historical mode with auth — DB first, live fallback ───────────────────
-  if (process.env.ENABLE_HISTORICAL_MODE === 'true') {
+  if (isDbConfigured()) {
     const scope      = options.scope      || 'organization';
     const identifier = options.githubOrg  || options.githubEnt || '';
     if (identifier) {
@@ -309,7 +277,7 @@ export default defineEventHandler(async (event) => {
             const teamMembers = await fetchAllTeamMembers(options, event.context.headers);
             seats = filterSeatsByTeamMembers(seats, teamMembers);
           }
-          return respondWithSeats(seats, uiPage, uiPerPage, options, event.context.headers, logger);
+          return respondWithSeats(event, seats, uiPage, uiPerPage, options, event.context.headers, logger);
         }
         logger.info('No seats in storage yet, falling back to live API');
       } catch (error) {
@@ -321,10 +289,21 @@ export default defineEventHandler(async (event) => {
   // if scope is team - get team members (needed for filtering — always fetch all)
   const teamMembers: TeamMember[] = await fetchAllTeamMembers(options, event.context.headers);
 
+  // For non-admin callers (issue #398) we MUST inspect the entire seat list to
+  // locate the caller's own row — the optimized "fetch only the requested UI
+  // page" path below cannot guarantee that, so fall through to the fetch-all
+  // branch for non-admins. Admins keep the optimized path.
+  const callerIsAdmin = await isUsageAdminForEvent(event);
+
   // ── Organization scope: fetch only the GitHub pages needed for this UI page ─
   // For enterprise and team scopes we need all pages (for deduplication / filtering),
   // so we fall through to the "fetch all" path below.
-  const isOrgOnly = options.scope === 'organization' && !options.githubTeam;
+  //
+  // SECURITY: do NOT remove the `&& callerIsAdmin` clause without rethinking
+  // restrict-user-rows. The optimized path slices pre-paginated GitHub pages
+  // and would drop the non-admin caller's own row if it falls outside the
+  // window — silently returning [] for the caller's "own data" view.
+  const isOrgOnly = options.scope === 'organization' && !options.githubTeam && callerIsAdmin;
 
   if (isOrgOnly) {
     // Determine which GitHub pages cover the requested UI page window
@@ -367,6 +346,7 @@ export default defineEventHandler(async (event) => {
     // Deduplicate first (handles rare cases where a user appears in multiple pages),
     // then slice to the window within these fetched pages.
     const deduped    = deduplicateSeats(fetched);
+    // Reached only for admin callers (non-admins use the fetch-all path).
     const enriched   = await enrichSeatsWithEmails(deduped, options, event.context.headers, logger);
     const pageSeats  = enriched.slice(localOffset, localOffset + uiPerPage);
     return {
@@ -407,5 +387,5 @@ export default defineEventHandler(async (event) => {
   let deduplicatedSeats = deduplicateSeats(seatsData);
   deduplicatedSeats = filterSeatsByTeamMembers(deduplicatedSeats, teamMembers);
 
-  return respondWithSeats(deduplicatedSeats, uiPage, uiPerPage, options, event.context.headers, logger);
+  return respondWithSeats(event, deduplicatedSeats, uiPage, uiPerPage, options, event.context.headers, logger);
 })

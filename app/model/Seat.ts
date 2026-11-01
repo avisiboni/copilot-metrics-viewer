@@ -16,7 +16,9 @@ export class Seat {
     removed_at?: string | null;
 
     constructor(data: any) {
-        this.login = data.assignee ? data.assignee.login : (data.login || 'deprecated');
+        // Empty string (not a real GitHub login) when there's no assignee, so
+        // the self-only filter can never match an assigneeless seat to a caller.
+        this.login = data.assignee ? data.assignee.login : (data.login || '');
         this.id = data.assignee ? data.assignee.id : (data.id || 0);
         this.team = data.assigning_team ? data.assigning_team.name : (data.team || '');
         this.created_at = data.created_at;

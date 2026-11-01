@@ -4,6 +4,7 @@ import { getMetricsDataV2 } from '../../shared/utils/metrics-util-v2';
 import { Options } from '@/model/Options';
 import { buildAdoptionPhaseView } from '../../shared/utils/ai-adoption-phase';
 import { fetch28DayAdoptionPhases } from '../../shared/utils/usage-metrics-report';
+import { requireTeamMembershipOrAdmin } from '../utils/team-membership';
 
 function sortMetricsByDay<T extends { day: string }>(metrics: T[]): T[] {
     return [...metrics].sort((left, right) => left.day.localeCompare(right.day));
@@ -14,6 +15,15 @@ export default defineEventHandler(async (event) => {
     const logger = console;
 
     try {
+        const query = getQuery(event);
+        const teamOptions = Options.fromQuery(query);
+        await requireTeamMembershipOrAdmin(
+            event,
+            (teamOptions.scope || 'organization') as 'organization' | 'enterprise' | 'team-organization' | 'team-enterprise',
+            teamOptions.githubOrg,
+            teamOptions.githubTeam,
+        );
+
         const { metrics: usageData, reportData } = await getMetricsDataV2(event);
 
         const metricsData = sortMetricsByDay(convertToMetrics(usageData));
