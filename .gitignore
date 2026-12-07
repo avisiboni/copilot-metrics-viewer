@@ -26,6 +26,8 @@ logs
 .fleet
 .idea
 design-system/
+*.pptx
+*.ppt
 
 # Local env files
 .env
