@@ -122,6 +122,11 @@ describe('GitHub middleware admin/sync bypass predicate', () => {
     expect(isAdminSyncBypassRoute('/api/admin/sync-status')).toBe(false)
   })
 
+  it('does NOT match /api/admin/sync-progress', () => {
+    expect(isAdminSyncBypassRoute('/api/admin/sync-progress')).toBe(false)
+    expect(isAdminSyncBypassRoute('/api/admin/sync-progress?jobId=abc')).toBe(false)
+  })
+
   it('does NOT match a hypothetical /api/admin/syncxyz route', () => {
     expect(isAdminSyncBypassRoute('/api/admin/syncxyz')).toBe(false)
   })

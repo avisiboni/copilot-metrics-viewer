@@ -19,7 +19,7 @@ function scopeIdentifier(options: Options): string {
 }
 
 function isHistoricalStorageEnabled(): boolean {
-  return process.env.ENABLE_HISTORICAL_MODE === 'true'
+  return process.env.ENABLE_HISTORICAL_MODE === 'true' || !!process.env.DATABASE_URL
 }
 
 async function fetchUsersForSingleDay(

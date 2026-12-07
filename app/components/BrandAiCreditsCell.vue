@@ -28,6 +28,9 @@
       </span>
     </div>
   </div>
+  <div v-else-if="credits?.source === 'error'" class="brand-credits-cell">
+    <span class="brand-credits-cell__error" :title="errorHint">{{ errorLabel }}</span>
+  </div>
   <div v-else-if="credits?.source === 'unavailable'" class="brand-credits-cell">
     <span class="brand-credits-cell__estimated" :title="t('billing.aiCreditsPerUserUnavailableHint')">
       {{ t('billing.aiCreditsPerUserUnavailable') }}
@@ -67,7 +70,26 @@ export default defineComponent({
     const formatCurrency = (n: number) =>
       new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(n)
 
-    return { t, formatUsed, formatCurrency }
+    const errorLabel = computed(() => {
+      const status = props.credits?.httpStatus
+      if (status === 403) return t.value('billing.aiCreditsFetchForbidden')
+      if (status) return t.value('billing.aiCreditsFetchError', { status })
+      return t.value('billing.aiCreditsFetchFailed')
+    })
+
+    const errorHint = computed(() => {
+      const status = props.credits?.httpStatus
+      const reason = props.credits?.errorReason?.trim()
+      if (status) {
+        return t.value('billing.aiCreditsFetchErrorHint', {
+          status,
+          reason: reason || t.value('billing.aiCreditsFetchFailedHint')
+        })
+      }
+      return reason || t.value('billing.aiCreditsFetchFailedHint')
+    })
+
+    return { t, formatUsed, formatCurrency, errorLabel, errorHint }
   }
 })
 </script>

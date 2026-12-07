@@ -7,9 +7,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // ── Nitro global stubs ───────────────────────────────────────────────────────
 ;(globalThis as any).defineEventHandler = (h: any) => h
-;(globalThis as any).createError = ({ statusCode, statusMessage }: { statusCode: number; statusMessage: string }) => {
+;(globalThis as any).createError = ({ statusCode, statusMessage, data }: { statusCode: number; statusMessage: string; data?: unknown }) => {
   const err: any = new Error(statusMessage)
   err.statusCode = statusCode
+  err.statusMessage = statusMessage
+  if (data !== undefined) err.data = data
   return err
 }
 let _query: Record<string, string> = {}
@@ -25,6 +27,7 @@ function setBody(b: Record<string, unknown>) { _body = b }
 const mockPoolQuery = vi.fn()
 vi.mock('../server/storage/db', () => ({
   getPool: () => ({ query: (...args: any[]) => mockPoolQuery(...args) }),
+  isDbConfigured: () => !!process.env.DATABASE_URL,
 }))
 
 const mockGetFailedSyncsForScope = vi.fn()
@@ -49,6 +52,13 @@ vi.mock('../server/services/sync-service', () => ({
   syncBulk: (...args: any[]) => mockSyncBulk(...args),
 }))
 
+const mockStartYearBackfill = vi.fn()
+const mockGetBackfillJob = vi.fn()
+vi.mock('../server/services/history-backfill', () => ({
+  startYearBackfill: (...args: any[]) => mockStartYearBackfill(...args),
+  getBackfillJob: (...args: any[]) => mockGetBackfillJob(...args),
+}))
+
 vi.mock('../server/services/github-copilot-usage-api-mock', () => ({
   isMockMode: () => false,
 }))
@@ -61,16 +71,16 @@ function makeEvent(withAuth = true): any {
 
 // ── Tests ────────────────────────────────────────────────────────────────────
 describe('/api/admin/overview', () => {
-  const ORIG_HISTORICAL = process.env.ENABLE_HISTORICAL_MODE
+  const ORIG_DBURL = process.env.DATABASE_URL
 
   beforeEach(() => {
     vi.clearAllMocks()
-    delete process.env.ENABLE_HISTORICAL_MODE
+    delete process.env.DATABASE_URL
     setQuery({ scope: 'organization', githubOrg: 'cody-test-org' })
   })
   afterEach(() => {
-    if (ORIG_HISTORICAL === undefined) delete process.env.ENABLE_HISTORICAL_MODE
-    else process.env.ENABLE_HISTORICAL_MODE = ORIG_HISTORICAL
+    if (ORIG_DBURL === undefined) delete process.env.DATABASE_URL
+    else process.env.DATABASE_URL = ORIG_DBURL
   })
 
   it('mock mode: reports mock + skips DB probe', async () => {
@@ -108,7 +118,7 @@ describe('/api/admin/overview', () => {
   })
 
   it('historical mode: enriches with data range, sync stats and failures', async () => {
-    process.env.ENABLE_HISTORICAL_MODE = 'true'
+    process.env.DATABASE_URL = 'postgres://test'
     // 1st query: SELECT 1 (probe)
     mockPoolQuery.mockResolvedValueOnce({ rows: [{ '?column?': 1 }] })
     // 2nd query: data range
@@ -139,7 +149,7 @@ describe('/api/admin/overview', () => {
   })
 
   it('historical mode: gracefully degrades when DB is down', async () => {
-    process.env.ENABLE_HISTORICAL_MODE = 'true'
+    process.env.DATABASE_URL = 'postgres://test'
     mockPoolQuery.mockRejectedValue(new Error('connection refused'))
 
     const { default: handler } = await import('../server/api/admin/overview.get')
@@ -154,19 +164,19 @@ describe('/api/admin/overview', () => {
 })
 
 describe('/api/admin/sync — retry-failed action', () => {
-  const ORIG_HISTORICAL = process.env.ENABLE_HISTORICAL_MODE
+  const ORIG_DBURL = process.env.DATABASE_URL
   const ORIG_MOCKED = process.env.NUXT_PUBLIC_IS_DATA_MOCKED
 
   beforeEach(() => {
     vi.clearAllMocks()
-    process.env.ENABLE_HISTORICAL_MODE = 'true'
+    process.env.DATABASE_URL = 'postgres://test'
     process.env.NUXT_PUBLIC_IS_DATA_MOCKED = 'false'
     setQuery({})
     setBody({})
   })
   afterEach(() => {
-    if (ORIG_HISTORICAL === undefined) delete process.env.ENABLE_HISTORICAL_MODE
-    else process.env.ENABLE_HISTORICAL_MODE = ORIG_HISTORICAL
+    if (ORIG_DBURL === undefined) delete process.env.DATABASE_URL
+    else process.env.DATABASE_URL = ORIG_DBURL
     if (ORIG_MOCKED === undefined) delete process.env.NUXT_PUBLIC_IS_DATA_MOCKED
     else process.env.NUXT_PUBLIC_IS_DATA_MOCKED = ORIG_MOCKED
   })
@@ -205,5 +215,100 @@ describe('/api/admin/sync — retry-failed action', () => {
       failureCount: 1,
     })
     expect(result.results).toHaveLength(3)
+  })
+})
+
+describe('/api/admin/sync — backfill-year action', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setQuery({})
+    setBody({})
+  })
+
+  it('starts a job and returns immediately without waiting for the year sync', async () => {
+    mockStartYearBackfill.mockReturnValue({
+      ok: true,
+      jobId: 'job-year-1',
+      since: '2026-01-01',
+      until: '2026-09-08',
+    })
+    setBody({ action: 'backfill-year', scope: 'organization', githubOrg: 'cody-test-org' })
+
+    const { default: handler } = await import('../server/api/admin/sync.post')
+    const result = await handler(makeEvent(true))
+
+    expect(result).toEqual({
+      action: 'backfill-year',
+      jobId: 'job-year-1',
+      since: '2026-01-01',
+      until: '2026-09-08',
+    })
+    expect(mockStartYearBackfill).toHaveBeenCalledOnce()
+    const params = mockStartYearBackfill.mock.calls[0]![0]
+    expect(params.scope).toBe('organization')
+    expect(params.identifier).toBe('cody-test-org')
+  })
+
+  it('returns 409 when a job is already running for the same org', async () => {
+    mockStartYearBackfill.mockReturnValue({
+      ok: false,
+      conflict: true,
+      jobId: 'job-already-running',
+    })
+    setBody({ action: 'backfill-year', scope: 'organization', githubOrg: 'cody-test-org' })
+
+    const { default: handler } = await import('../server/api/admin/sync.post')
+    await expect(handler(makeEvent(true))).rejects.toMatchObject({
+      statusCode: 409,
+      statusMessage: 'A backfill job is already running for this organization',
+      data: {
+        error: 'A backfill job is already running for this organization',
+        jobId: 'job-already-running',
+      },
+    })
+  })
+})
+
+describe('/api/admin/sync-progress', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setQuery({})
+  })
+
+  it('returns 400 when jobId is missing', async () => {
+    const { default: handler } = await import('../server/api/admin/sync-progress.get')
+    await expect(handler(makeEvent(true))).rejects.toMatchObject({ statusCode: 400 })
+  })
+
+  it('returns 404 when the job is unknown', async () => {
+    mockGetBackfillJob.mockReturnValue(undefined)
+    setQuery({ jobId: 'missing' })
+
+    const { default: handler } = await import('../server/api/admin/sync-progress.get')
+    await expect(handler(makeEvent(true))).rejects.toMatchObject({ statusCode: 404 })
+  })
+
+  it('returns the job snapshot for a known jobId', async () => {
+    const snapshot = {
+      jobId: 'job-year-1',
+      status: 'running',
+      phase: 'metrics',
+      completedDays: 40,
+      totalDays: 252,
+      skippedDays: 10,
+      failedDays: 1,
+      currentDate: '2026-02-10',
+      errors: ['2026-02-09: timeout'],
+      since: '2026-01-01',
+      until: '2026-09-08',
+      startedAt: '2026-09-09T06:00:00.000Z',
+    }
+    mockGetBackfillJob.mockReturnValue(snapshot)
+    setQuery({ jobId: 'job-year-1' })
+
+    const { default: handler } = await import('../server/api/admin/sync-progress.get')
+    const result = await handler(makeEvent(true))
+    expect(result).toEqual(snapshot)
+    expect(mockGetBackfillJob).toHaveBeenCalledWith('job-year-1')
   })
 })

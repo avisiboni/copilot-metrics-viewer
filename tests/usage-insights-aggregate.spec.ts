@@ -79,6 +79,28 @@ describe('usage-insights-aggregate', () => {
     expect(summary.agentUsers).toBe(1)
   })
 
+  it('keeps and sums totals_by_client across days', () => {
+    const mapped = mapFullUserRecord({
+      user_login: 'bob',
+      user_id: 2,
+      totals_by_client: [
+        { client: 'opencode', request_count: 4, session_count: 1 },
+        { client: 'vscode', request_count: 2, session_count: 1 }
+      ]
+    })
+    const merged = consolidateUserRecords([
+      mapped,
+      {
+        ...mapped,
+        day: '2026-10-24',
+        totals_by_client: [{ client: 'opencode', request_count: 3, session_count: 1 }]
+      }
+    ])
+    const clients = merged[0]?.totals_by_client || []
+    expect(clients.find((row) => row.client === 'opencode')?.request_count).toBe(7)
+    expect(clients.find((row) => row.client === 'vscode')?.request_count).toBe(2)
+  })
+
   it('consolidates duplicate user rows from multi-day NDJSON', () => {
     const merged = consolidateUserRecords([
       { ...sampleUser, day: '2026-05-01', user_initiated_interaction_count: 5 },

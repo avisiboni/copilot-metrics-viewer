@@ -1,8 +1,12 @@
 import type { PremiumRequestUsageItem } from '../types/billing-usage'
 import { normalizePremiumRequestUsageItem } from './billing-normalize'
 import type { AiCreditsUserRow } from './ai-credits'
+import {
+  aiCreditQuantityFromPremiumItem,
+  recordBillingUserFetchError,
+  type BillingUserFetchError
+} from './ai-credits'
 import { usageNumber } from '../types/copilot-usage'
-import { aiCreditQuantityFromPremiumItem } from './ai-credits'
 
 type FetchJsonResult<T> =
   | { ok: true; data: T }
@@ -83,8 +87,12 @@ export async function fetchEnterpriseAiCreditsByUser(
   until: string,
   headers: HeadersInit,
   logger: Console = console
-): Promise<Map<string, AiCreditsUserRow>> {
+): Promise<{
+  rows: Map<string, AiCreditsUserRow>
+  errors: Map<string, BillingUserFetchError>
+}> {
   const map = new Map<string, AiCreditsUserRow>()
+  const errors = new Map<string, BillingUserFetchError>()
   const base = `https://api.github.com/enterprises/${encodeURIComponent(enterprise)}/settings/billing/ai_credit/usage`
   const months = monthsInRange(since, until)
   const uniqueLogins = [...new Set(logins.map((l) => l.trim()).filter(Boolean))]
@@ -105,10 +113,15 @@ export async function fetchEnterpriseAiCreditsByUser(
         )
         continue
       }
-    } else if (orgResult.status !== 403 && orgResult.status !== 404) {
-      logger.warn(
-        `Enterprise AI credits org filter failed (${year}-${month}): HTTP ${orgResult.status} ${orgResult.message}`
-      )
+    } else {
+      if (orgResult.status !== 404) {
+        logger.warn(
+          `Enterprise AI credits org filter failed (${year}-${month}): HTTP ${orgResult.status} ${orgResult.message}`
+        )
+      }
+      if (orgResult.status !== 403 && orgResult.status !== 404) {
+        // keep going to per-user fallback
+      }
     }
 
     const batchSize = 10
@@ -122,11 +135,10 @@ export async function fetchEnterpriseAiCreditsByUser(
             `&user=${encodeURIComponent(login)}`
           const userResult = await fetchJson<AiCreditResponse>(userUrl, headers)
           if (!userResult.ok) {
-            if (userResult.status !== 403) {
-              logger.warn(
-                `Enterprise AI credits for ${login} (${year}-${month}): HTTP ${userResult.status}`
-              )
-            }
+            logger.warn(
+              `Enterprise AI credits for ${login} (${year}-${month}): HTTP ${userResult.status}`
+            )
+            recordBillingUserFetchError(errors, login, userResult.status, userResult.message)
             return
           }
           const items = (userResult.data.usageItems || []).map((raw) =>
@@ -142,5 +154,5 @@ export async function fetchEnterpriseAiCreditsByUser(
     logger.info(`Enterprise AI credits loaded for ${map.size} users`)
   }
 
-  return map
+  return { rows: map, errors }
 }

@@ -1,0 +1,62 @@
+# =============================================================================
+# Docker Compose — PostgreSQL only (history sync)
+# =============================================================================
+#
+# Duplicate of docker-compose.yml with web and test services omitted.
+# Use this to run Postgres locally for historical mode / sync, without
+# building the app or Playwright images.
+#
+#   Start Postgres:
+#     docker compose -f docker-compose.pg.yml up -d db
+#
+#   Populate last 28 days (bulk, fast):
+#     docker compose -f docker-compose.pg.yml run --rm sync
+#
+#   Backfill a long range:
+#     SYNC_SINCE=2025-07-19 SYNC_UNTIL=2026-07-18 \
+#       docker compose -f docker-compose.pg.yml run --rm sync
+#
+# Host port 5433 (same as docker-compose.yml) so local app can use:
+#   DATABASE_URL=postgresql://metrics_user:metrics_password@localhost:5433/copilot_metrics
+#
+# =============================================================================
+
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: copilot_metrics
+      POSTGRES_USER: metrics_user
+      POSTGRES_PASSWORD: metrics_password
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U metrics_user -d copilot_metrics"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  sync:
+    build:
+      context: .
+      dockerfile: Dockerfile.sync
+    environment:
+      - NUXT_PUBLIC_SCOPE=${NUXT_PUBLIC_SCOPE:-organization}
+      - NUXT_PUBLIC_GITHUB_ORG=${NUXT_PUBLIC_GITHUB_ORG:-your-org}
+      - NUXT_PUBLIC_GITHUB_ENT=${NUXT_PUBLIC_GITHUB_ENT:-}
+      - NUXT_GITHUB_TOKEN=${NUXT_GITHUB_TOKEN:-}
+      - NUXT_PUBLIC_IS_DATA_MOCKED=${NUXT_PUBLIC_IS_DATA_MOCKED:-false}
+      - USE_LEGACY_API=${USE_LEGACY_API:-false}
+      - DATABASE_URL=postgresql://metrics_user:metrics_password@db:5432/copilot_metrics
+      - SYNC_ENABLED=true
+      - SYNC_DAYS_BACK=${SYNC_DAYS_BACK:-28}
+      - SYNC_SINCE=${SYNC_SINCE:-}
+      - SYNC_UNTIL=${SYNC_UNTIL:-}
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

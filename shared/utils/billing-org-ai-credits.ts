@@ -1,8 +1,12 @@
 import type { PremiumRequestUsageItem } from '../types/billing-usage'
 import { normalizePremiumRequestUsageItem } from './billing-normalize'
-import type { AiCreditsUserRow } from './ai-credits'
+import {
+  aiCreditQuantityFromPremiumItem,
+  recordBillingUserFetchError,
+  type AiCreditsUserRow,
+  type BillingUserFetchError
+} from './ai-credits'
 import { usageNumber } from '../types/copilot-usage'
-import { aiCreditQuantityFromPremiumItem } from './ai-credits'
 
 type FetchJsonResult<T> =
   | { ok: true; data: T }
@@ -94,12 +98,22 @@ export async function fetchOrgAiCreditsByUser(
 ): Promise<{
   rows: Map<string, AiCreditsUserRow>
   userFilterBlocked: boolean
+  errors: Map<string, BillingUserFetchError>
 }> {
   const map = new Map<string, AiCreditsUserRow>()
+  const errors = new Map<string, BillingUserFetchError>()
   const base = `https://api.github.com/organizations/${encodeURIComponent(org)}/settings/billing/ai_credit/usage`
   const months = monthsInRange(since, until)
   const uniqueLogins = [...new Set(logins.map((l) => l.trim()).filter(Boolean))]
   let userFilterBlocked = false
+
+  const markRemainingForbidden = (reason: string) => {
+    for (const login of uniqueLogins) {
+      if (!map.has(login.toLowerCase())) {
+        recordBillingUserFetchError(errors, login, 403, reason)
+      }
+    }
+  }
 
   for (const { year, month } of months) {
     const batchSize = 10
@@ -119,6 +133,7 @@ export async function fetchOrgAiCreditsByUser(
               logger.warn(
                 `Org AI credits API blocks ?user= for ${org} (enterprise-owned org). Use enterprise billing API or NUXT_PUBLIC_GITHUB_ENT.`
               )
+              recordBillingUserFetchError(errors, login, userResult.status, userResult.message)
               return 'blocked' as const
             }
             if (userResult.status !== 404) {
@@ -126,6 +141,7 @@ export async function fetchOrgAiCreditsByUser(
                 `Org AI credits for ${login} (${year}-${month}): HTTP ${userResult.status} ${userResult.message}`
               )
             }
+            recordBillingUserFetchError(errors, login, userResult.status, userResult.message)
             return userResult.status === 403 ? ('forbidden' as const) : ('error' as const)
           }
           const responseUser = userResult.data.user?.trim() || login
@@ -154,15 +170,23 @@ export async function fetchOrgAiCreditsByUser(
         logger.warn(
           `Org AI credits: stopping after repeated HTTP 403 batches for ${org} (likely no per-user access).`
         )
+        markRemainingForbidden(
+          'Org billing API returned repeated HTTP 403 for per-user AI credits'
+        )
         break
       }
     }
-    if (userFilterBlocked) break
+    if (userFilterBlocked) {
+      markRemainingForbidden(
+        'Org billing API blocks per-user AI credits for this organization'
+      )
+      break
+    }
   }
 
   if (map.size > 0) {
     logger.info(`Org AI credits loaded via ?user= for ${map.size} users`)
   }
 
-  return { rows: map, userFilterBlocked }
+  return { rows: map, userFilterBlocked, errors }
 }

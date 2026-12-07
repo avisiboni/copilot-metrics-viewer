@@ -69,8 +69,23 @@ export interface MonthlySeatInvoiceRow {
   month: string
   new_seats: number
   existing_seats: number
+  /** Seats billed last month that are no longer billed this month. */
+  removed_seats: number
   total_seats: number
   snapshot_date?: string
+}
+
+/** Month-over-month drop: previous total + new − this month’s total. */
+export function attachRemovedSeatCounts(
+  rows: Array<Omit<MonthlySeatInvoiceRow, 'removed_seats'> & { removed_seats?: number }>
+): MonthlySeatInvoiceRow[] {
+  return rows.map((row, index) => {
+    const prevTotal = index > 0 ? rows[index - 1]!.total_seats : 0
+    return {
+      ...row,
+      removed_seats: Math.max(0, prevTotal + row.new_seats - row.total_seats)
+    }
+  })
 }
 
 /**
@@ -86,33 +101,37 @@ export function buildMonthlySeatInvoiceRows(
 
   if (mode === 'assignments') {
     let cumulative = 0
-    return monthlyCounts.map((row) => {
-      const new_seats = row.total_seats
-      const existing_seats = cumulative
-      cumulative += new_seats
+    return attachRemovedSeatCounts(
+      monthlyCounts.map((row) => {
+        const new_seats = row.total_seats
+        const existing_seats = cumulative
+        cumulative += new_seats
+        return {
+          month: row.month,
+          new_seats,
+          existing_seats,
+          total_seats: cumulative,
+          snapshot_date: row.snapshot_date,
+        }
+      })
+    )
+  }
+
+  return attachRemovedSeatCounts(
+    monthlyCounts.map((row, index) => {
+      const prevTotal = index > 0 ? monthlyCounts[index - 1].total_seats : 0
+      const total_seats = row.total_seats
+      const new_seats = Math.max(0, total_seats - prevTotal)
+      const existing_seats = total_seats - new_seats
       return {
         month: row.month,
         new_seats,
         existing_seats,
-        total_seats: cumulative,
+        total_seats,
         snapshot_date: row.snapshot_date,
       }
     })
-  }
-
-  return monthlyCounts.map((row, index) => {
-    const prevTotal = index > 0 ? monthlyCounts[index - 1].total_seats : 0
-    const total_seats = row.total_seats
-    const new_seats = Math.max(0, total_seats - prevTotal)
-    const existing_seats = total_seats - new_seats
-    return {
-      month: row.month,
-      new_seats,
-      existing_seats,
-      total_seats,
-      snapshot_date: row.snapshot_date,
-    }
-  })
+  )
 }
 
 export function formatSeatMonthLabel(monthKey: string, locale: string): string {
@@ -143,6 +162,116 @@ export function calendarMonthsBetween(startMonth: string, endMonth: string): str
   return gaps
 }
 
+/** `YYYY-MM` in UTC for invoice month keys. */
+export function utcMonthKey(date: Date = new Date()): string {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
+/** Inclusive `YYYY-MM` range from start through end. */
+export function monthsInclusive(startMonth: string, endMonth: string): string[] {
+  if (!startMonth || !endMonth) return []
+  if (endMonth < startMonth) return [startMonth]
+  if (endMonth === startMonth) return [startMonth]
+  return [startMonth, ...calendarMonthsBetween(startMonth, endMonth), endMonth]
+}
+
+export function monthKeyFromIso(raw?: string | null): string | null {
+  if (!raw) return null
+  const yyyyMm = raw.slice(0, 7)
+  if (/^\d{4}-\d{2}$/.test(yyyyMm) && Number.isNaN(Date.parse(raw))) {
+    return yyyyMm
+  }
+  const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) {
+    return /^\d{4}-\d{2}$/.test(yyyyMm) ? yyyyMm : null
+  }
+  return utcMonthKey(date)
+}
+
+/** Seat occupancy used to bill months between assignment and removal. */
+export interface SeatOccupancy {
+  created_at?: string | null
+  /** Inclusive last assigned day; omit/null when the seat is still assigned. */
+  removed_at?: string | null
+}
+
+/** Map a seat row to occupancy, including reconstructed former seats. */
+export function seatToOccupancy(seat: {
+  created_at?: string | null
+  removed_at?: string | null
+  seat_removed?: boolean
+  last_activity_at?: string | null
+}): SeatOccupancy {
+  const removedAt =
+    seat.removed_at
+    || (seat.seat_removed ? seat.last_activity_at : null)
+    || null
+  return {
+    created_at: seat.created_at,
+    removed_at: removedAt
+  }
+}
+
+/**
+ * Invoice rows from per-seat occupancy: still-assigned seats continue through
+ * `throughMonth`; removed seats stop in their last known month.
+ */
+export function buildMonthlySeatInvoiceFromOccupancy(
+  seats: SeatOccupancy[],
+  throughMonth: string
+): MonthlySeatInvoiceRow[] {
+  const byMonth = new Map<string, { new_seats: number; total_seats: number }>()
+
+  const bump = (month: string, field: 'new_seats' | 'total_seats') => {
+    const row = byMonth.get(month) || { new_seats: 0, total_seats: 0 }
+    row[field] += 1
+    byMonth.set(month, row)
+  }
+
+  for (const seat of seats) {
+    const start = monthKeyFromIso(seat.created_at)
+    if (!start) continue
+    let end = throughMonth
+    if (seat.removed_at) {
+      const removedMonth = monthKeyFromIso(seat.removed_at)
+      if (removedMonth && removedMonth < end) end = removedMonth
+    }
+    if (end < start) end = start
+    bump(start, 'new_seats')
+    for (const month of monthsInclusive(start, end)) {
+      bump(month, 'total_seats')
+    }
+  }
+
+  const keys = [...byMonth.keys()].sort()
+  if (keys.length === 0) return []
+  const first = keys[0]!
+  const calendar = monthsInclusive(first, throughMonth < first ? first : throughMonth)
+
+  return attachRemovedSeatCounts(
+    calendar.map((month) => {
+      const stats = byMonth.get(month) || { new_seats: 0, total_seats: 0 }
+      return {
+        month,
+        new_seats: stats.new_seats,
+        existing_seats: Math.max(0, stats.total_seats - stats.new_seats),
+        total_seats: stats.total_seats
+      }
+    })
+  )
+}
+
+/**
+ * Prefer daily snapshots only when they cover enough months to split new vs existing.
+ * A single recent snapshot would otherwise hide assignment-based month rows.
+ */
+export function shouldUseHistoricalMonthlyCounts(
+  historyMonthCount: number,
+  assignmentMonthCount: number
+): boolean {
+  return historyMonthCount >= 2 && historyMonthCount >= assignmentMonthCount
+}
+
 /**
  * Insert months with no new assignments so invoice rows include carry-forward totals
  * (e.g. March with 0 new but 20 seats still assigned).
@@ -159,6 +288,23 @@ export function fillMonthlyCountGaps(monthlyCounts: MonthlySeatCount[]): Monthly
     }
   }
   return out
+}
+
+/**
+ * Carry assignment months through `endMonth` so later months still show existing seats + cost.
+ */
+export function fillMonthlyCountsThrough(
+  monthlyCounts: MonthlySeatCount[],
+  endMonth: string
+): MonthlySeatCount[] {
+  if (monthlyCounts.length === 0) return []
+  const sorted = [...monthlyCounts].sort((a, b) => a.month.localeCompare(b.month))
+  const lastMonth = sorted[sorted.length - 1].month
+  const withEnd =
+    endMonth && endMonth > lastMonth
+      ? [...sorted, { month: endMonth, total_seats: 0 }]
+      : sorted
+  return fillMonthlyCountGaps(withEnd)
 }
 
 /** For historical snapshots: carry end-of-month seat count into gap months with no snapshot. */

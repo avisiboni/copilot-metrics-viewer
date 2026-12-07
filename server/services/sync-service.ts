@@ -8,7 +8,7 @@
  *     transformed CopilotMetrics (for UI consumption)
  */
 
-import { fetchLatestReport, fetchReportForDate, fetchRawUserDayRecords, type MetricsReportRequest, type ReportDayTotals, type UserDayRecord } from './github-copilot-usage-api';
+import { fetchLatestReport, fetchReportForDate, fetchRawUserDayRecords, fetchUserReportForDate, type MetricsReportRequest, type ReportDayTotals, type UserDayRecord } from './github-copilot-usage-api';
 import { transformDayToMetrics } from './report-transformer';
 import { saveMetrics, hasMetrics } from '../storage/metrics-storage';
 import { saveUserDayMetricsBatch, hasUserDayMetricsForDate } from '../storage/user-day-metrics-storage';
@@ -38,6 +38,16 @@ export interface SyncResult {
   date: string;
   error?: string;
   metricsCount: number;
+  /** True when the day was already in storage and no GitHub fetch was needed. */
+  skipped?: boolean;
+}
+
+export interface RangeSyncProgress {
+  date: string;
+  done: number;
+  total: number;
+  skipped: number;
+  failed: number;
 }
 
 export interface BulkSyncResult {
@@ -197,11 +207,33 @@ export async function syncMetricsForDate(request: SyncRequest): Promise<SyncResu
   }
 
   try {
-    // Check if already synced
+    // Helper to backfill per-user day records for a date. Idempotent — skips
+    // if already stored. Non-fatal on errors.
+    const backfillPerUser = async (): Promise<void> => {
+      if (teamSlug) return;
+      try {
+        const alreadyStored = await hasUserDayMetricsForDate(scope, identifier, date);
+        if (alreadyStored) return;
+        const userReport = await fetchUserReportForDate({ scope, identifier }, headers, date);
+        const dayRecords = (userReport.day_totals ?? []).filter(r => r.day === date);
+        if (dayRecords.length > 0) {
+          await saveUserDayMetricsBatch(scope, identifier, dayRecords);
+          logger.info(`Saved per-user day records for ${date} (${dayRecords.length} users)`);
+        }
+      } catch (userErr) {
+        const msg = userErr instanceof Error ? userErr.message : String(userErr);
+        logger.warn(`Per-user day sync for ${date} failed (non-fatal): ${msg}`);
+      }
+    };
+
+    // Check if aggregate metrics already synced. We still attempt the per-user
+    // backfill in that case so existing installs benefit from the per-user
+    // fetch added later without having to wipe the metrics table first.
     const exists = await hasMetrics(scope, identifier, date, teamSlug);
     if (exists) {
-      logger.info(`Metrics for ${date} already synced, skipping`);
-      return { success: true, date, metricsCount: 1 };
+      logger.info(`Metrics for ${date} already synced, attempting per-user backfill`);
+      await backfillPerUser();
+      return { success: true, date, metricsCount: 1, skipped: true };
     }
 
     // Update sync status
@@ -225,6 +257,8 @@ export async function syncMetricsForDate(request: SyncRequest): Promise<SyncResu
       }
     }
 
+    await backfillPerUser();
+
     await markSyncCompleted(scope, identifier, date, teamSlug);
     return { success: true, date, metricsCount: syncedCount };
 
@@ -245,6 +279,9 @@ export async function syncMetricsForDate(request: SyncRequest): Promise<SyncResu
 /**
  * Sync metrics for a date range.
  * Uses 28-day bulk download and filters to the requested range.
+ *
+ * @param onProgress - Optional callback fired after each day is processed
+ *   (saved, skipped, or failed) so callers can report "day N / total".
  */
 export async function syncMetricsForDateRange(
   scope: 'organization' | 'enterprise',
@@ -252,7 +289,8 @@ export async function syncMetricsForDateRange(
   startDate: string,
   endDate: string,
   headers: HeadersInit,
-  teamSlug?: string
+  teamSlug?: string,
+  onProgress?: (progress: RangeSyncProgress) => void
 ): Promise<SyncResult[]> {
   const logger = console;
 
@@ -279,6 +317,18 @@ export async function syncMetricsForDateRange(
   }
 
   const results: SyncResult[] = [];
+  let done = 0;
+  let skipped = 0;
+  let failed = 0;
+  const total = allDates.length;
+
+  const track = (result: SyncResult) => {
+    results.push(result);
+    done++;
+    if (result.skipped) skipped++;
+    else if (!result.success) failed++;
+    onProgress?.({ date: result.date, done, total, skipped, failed });
+  };
 
   // Bulk-fill in-window dates from the 28-day report.
   for (const dayData of report.day_totals) {
@@ -286,15 +336,15 @@ export async function syncMetricsForDateRange(
     try {
       const exists = await hasMetrics(scope, identifier, dayData.day, teamSlug);
       if (exists) {
-        results.push({ success: true, date: dayData.day, metricsCount: 1 });
+        track({ success: true, date: dayData.day, metricsCount: 1, skipped: true });
         continue;
       }
       await saveDayData(scope, identifier, dayData, teamSlug);
-      results.push({ success: true, date: dayData.day, metricsCount: 1 });
+      track({ success: true, date: dayData.day, metricsCount: 1 });
       logger.info(`Saved metrics for ${dayData.day} (bulk)`);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      results.push({ success: false, date: dayData.day, error: msg, metricsCount: 0 });
+      track({ success: false, date: dayData.day, error: msg, metricsCount: 0 });
     }
   }
 
@@ -304,7 +354,7 @@ export async function syncMetricsForDateRange(
     logger.info(`${outOfWindow.length} date(s) outside 28-day window — fetching via 1-day endpoint...`);
     for (const date of outOfWindow) {
       const dayResult = await syncMetricsForDate({ scope, identifier, date, teamSlug, headers });
-      results.push(dayResult);
+      track(dayResult);
     }
   }
 

@@ -1172,6 +1172,25 @@ html[dir='ltr'] .date-range-panel :deep(.v-expansion-panel-title__content) {
   color: #9494a1 !important;
 }
 
+.brand-status-chip--removed {
+  background: #ffc700 !important;
+  color: #343546 !important;
+}
+
+.brand-status-chip--removed .v-chip__content,
+.brand-status-chip--removed .v-icon {
+  color: #343546 !important;
+}
+
+.brand-status-chip--removed .v-chip__overlay,
+.brand-status-chip--removed .v-chip__underlay {
+  opacity: 0 !important;
+}
+
+.seat-row--removed > td {
+  background: color-mix(in srgb, #ffc700 12%, transparent);
+}
+
 /* Invite members — solid chips with white labels (readable on dark fills) */
 .brand-status-chip--invite-ok {
   background: #2e7d32 !important;
@@ -1238,6 +1257,14 @@ html[dir='ltr'] .date-range-panel :deep(.v-expansion-panel-title__content) {
   font-size: 0.62rem;
   font-weight: 600;
   color: #a8a8b3;
+}
+
+.brand-credits-cell__error {
+  display: inline-block;
+  margin-inline-start: 8px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: rgb(var(--v-theme-error));
 }
 
 .brand-credits-cell__sep {

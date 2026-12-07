@@ -279,7 +279,47 @@ describe('Sync Service & Storage', () => {
       const feb01 = results.find(r => r.date === '2026-02-01');
       if (feb01) {
         expect(feb01.success).toBe(true);
+        expect(feb01.skipped).toBe(true);
       }
+    });
+
+    it('invokes onProgress after each day with cumulative counts', async () => {
+      const events: Array<{ date: string; done: number; total: number; skipped: number; failed: number }> = [];
+      await syncMetricsForDateRange(
+        'organization',
+        'test-org',
+        '2026-02-01',
+        '2026-02-03',
+        TEST_HEADERS,
+        undefined,
+        (progress) => events.push({ ...progress })
+      );
+
+      expect(events).toHaveLength(3);
+      expect(events[events.length - 1]).toMatchObject({ done: 3, total: 3, failed: 0 });
+      events.forEach((event, index) => {
+        expect(event.done).toBe(index + 1);
+        expect(event.total).toBe(3);
+        expect(event.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      });
+    });
+
+    it('counts already-stored days as skipped in onProgress', async () => {
+      const key = buildKey('organization', 'test-org', '2026-02-01');
+      storageMap.set(key, { data: { date: '2026-02-01' } });
+
+      const events: Array<{ skipped: number }> = [];
+      await syncMetricsForDateRange(
+        'organization',
+        'test-org',
+        '2026-02-01',
+        '2026-02-03',
+        TEST_HEADERS,
+        undefined,
+        (progress) => events.push({ skipped: progress.skipped })
+      );
+
+      expect(events[events.length - 1]?.skipped).toBeGreaterThanOrEqual(1);
     });
   });
 

@@ -10,9 +10,12 @@ import {
   aggregateSeatsAssignedByMonth,
   applyMonthlySeatUnitPrice,
   buildMonthlySeatInvoiceRows,
-  fillMonthlyCountGaps,
+  buildMonthlySeatInvoiceFromOccupancy,
   fillMonthlyCountGapsHistorical,
   formatSeatMonthLabel,
+  seatToOccupancy,
+  shouldUseHistoricalMonthlyCounts,
+  utcMonthKey,
   type SeatHistorySnapshot
 } from '../../shared/utils/seats-monthly-aggregate'
 
@@ -63,14 +66,32 @@ export function useMonthlySeatInvoice(seats: Ref<Seat[]>) {
 
   const monthlyFromAssignments = computed(() => aggregateSeatsAssignedByMonth(seats.value))
 
+  const occupancySeats = computed(() => seats.value.map(seatToOccupancy))
+
+  const hasRemovedOccupancy = computed(() =>
+    occupancySeats.value.some((seat) => Boolean(seat.removed_at))
+  )
+
   const monthlyRows = computed(() => {
-    if (monthlyFromHistory.value.length > 0) {
+    if (
+      !hasRemovedOccupancy.value
+      && shouldUseHistoricalMonthlyCounts(
+        monthlyFromHistory.value.length,
+        monthlyFromAssignments.value.length
+      )
+    ) {
       return monthlyFromHistory.value
     }
-    return monthlyFromAssignments.value
+    if (monthlyFromAssignments.value.length > 0) return monthlyFromAssignments.value
+    return monthlyFromHistory.value
   })
 
-  const usesHistoricalMonthly = computed(() => monthlyFromHistory.value.length > 0)
+  const usesHistoricalMonthly = computed(
+    () =>
+      !hasRemovedOccupancy.value
+      && monthlyFromHistory.value.length > 0
+      && monthlyRows.value === monthlyFromHistory.value
+  )
 
   const monthlySubtitle = computed(() =>
     usesHistoricalMonthly.value
@@ -79,11 +100,13 @@ export function useMonthlySeatInvoice(seats: Ref<Seat[]>) {
   )
 
   const monthlyInvoiceRows = computed(() => {
-    const mode = usesHistoricalMonthly.value ? 'historical' : 'assignments'
-    const counts = usesHistoricalMonthly.value
-      ? fillMonthlyCountGapsHistorical(monthlyRows.value)
-      : fillMonthlyCountGaps(monthlyRows.value)
-    return buildMonthlySeatInvoiceRows(counts, mode)
+    if (usesHistoricalMonthly.value && !hasRemovedOccupancy.value) {
+      return buildMonthlySeatInvoiceRows(
+        fillMonthlyCountGapsHistorical(monthlyRows.value),
+        'historical'
+      )
+    }
+    return buildMonthlySeatInvoiceFromOccupancy(occupancySeats.value, utcMonthKey())
   })
 
   const monthlyTableItems = computed(() =>
@@ -102,6 +125,7 @@ export function useMonthlySeatInvoice(seats: Ref<Seat[]>) {
     if (!last) return null
     return {
       new_seats: rows.reduce((sum, row) => sum + row.new_seats, 0),
+      removed_seats: rows.reduce((sum, row) => sum + row.removed_seats, 0),
       total_seats: last.total_seats,
       existing_cost: rows.reduce((sum, row) => sum + row.existing_cost, 0),
       new_cost: rows.reduce((sum, row) => sum + row.new_cost, 0),
@@ -117,6 +141,7 @@ export function useMonthlySeatInvoice(seats: Ref<Seat[]>) {
       { title: t.value('seats.monthlyColMonth'), key: 'monthLabel' },
       { title: t.value('seats.monthlyColNew'), key: 'new_seats', align: 'end' as const },
       { title: t.value('seats.monthlyColExisting'), key: 'existing_seats', align: 'end' as const },
+      { title: t.value('seats.monthlyColRemoved'), key: 'removed_seats', align: 'end' as const },
       { title: t.value('seats.monthlyColTotal'), key: 'total_seats', align: 'end' as const }
     ]
     if (seatUnitPrice.value > 0) {

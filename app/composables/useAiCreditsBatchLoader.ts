@@ -35,9 +35,11 @@ export function useAiCreditsBatchLoader(users: Ref<UserUsageRecord[]>) {
     users.value = users.value.map((user) => {
       const aiCredits = byLogin.get(user.user_login.toLowerCase())
       if (!aiCredits) return user
+      const merged = mergeUserAiCredits(user.ai_credits, aiCredits)
+      if (!merged) return user
       return {
         ...user,
-        ai_credits: mergeUserAiCredits(user.ai_credits, aiCredits)
+        ai_credits: merged
       }
     })
   }
@@ -111,7 +113,8 @@ export function useAiCreditsBatchLoader(users: Ref<UserUsageRecord[]>) {
     const user = users.value.find(
       (u) => u.user_login.toLowerCase() === login.toLowerCase()
     )
-    return !user?.ai_credits || user.ai_credits.source === 'unavailable'
+    const source = user?.ai_credits?.source
+    return !source || source === 'unavailable'
   }
 
   return {

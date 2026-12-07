@@ -38,6 +38,7 @@ export interface UserUsageLeaderboardRow {
   ai_adoption_phase?: AiAdoptionPhase
   totals_by_model_feature?: UserUsageRecord['totals_by_model_feature']
   totals_by_feature?: UserUsageRecord['totals_by_feature']
+  totals_by_client?: UserUsageRecord['totals_by_client']
   premium_credits?: UserPremiumCredits
   ai_credits?: UserAiCredits
   pruNetAmount?: number

@@ -3,6 +3,9 @@ import type { Seat } from '../../app/model/Seat'
 export interface SeatAnalyticsExportLabels {
   serial: string
   login: string
+  status: string
+  statusAssigned: string
+  statusRemoved: string
   email: string
   name: string
   githubId: string
@@ -16,6 +19,9 @@ export interface SeatAnalyticsExportLabels {
 export const DEFAULT_SEAT_ANALYTICS_EXPORT_LABELS: SeatAnalyticsExportLabels = {
   serial: 'S.No',
   login: 'Login',
+  status: 'Status',
+  statusAssigned: 'Assigned',
+  statusRemoved: 'Seat removed',
   email: 'Email',
   name: 'Name',
   githubId: 'GitHub ID',
@@ -44,6 +50,7 @@ export function buildSeatAnalyticsExportRows(
   const rows: (string | number)[][] = [[
     labels.serial,
     labels.login,
+    labels.status,
     labels.email,
     labels.name,
     labels.githubId,
@@ -58,6 +65,7 @@ export function buildSeatAnalyticsExportRows(
     rows.push([
       index + 1,
       seat.login || '',
+      seat.seat_removed ? labels.statusRemoved : labels.statusAssigned,
       seat.email || '',
       seat.name || '',
       seat.id ?? '',

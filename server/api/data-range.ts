@@ -22,6 +22,7 @@
 import { Options } from '@/model/Options';
 import { baseScope } from '../storage/user-day-metrics-storage';
 import { getPool } from '../storage/db';
+import { yesterdayIso, liveWindow, mockRange as buildMockRange } from '../utils/data-range-utils';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 import mockOrgMetrics from '../../public/mock-data/new-api/organization-28-day-report.json';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -40,30 +41,15 @@ export interface DataRange {
   mode: 'mock' | 'historical' | 'live';
 }
 
-/** Format a Date as YYYY-MM-DD (UTC). */
-function toIsoDay(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
-/** Live-mode default window: the 28 days ending yesterday. */
-function liveWindow(): { earliest: string; latest: string } {
-  const now = new Date();
-  // Yesterday — GitHub metrics have ~1-day lag, today is not ready yet
-  const latest = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-  // 28 days inclusive ending yesterday → start = latest - 27d
-  const earliest = new Date(latest.getTime() - 27 * 24 * 60 * 60 * 1000);
-  return { earliest: toIsoDay(earliest), latest: toIsoDay(latest) };
-}
-
 /**
- * Keep the date picker open through "now" (yesterday UTC) even when the DB
- * sync is a day or two behind — so the current month stays selectable.
+ * Keep the date picker open through yesterday (UTC) when DB sync lags,
+ * so the current month stays selectable.
  */
 export function extendLatestToPresent(range: { earliest: string; latest: string }): {
   earliest: string
   latest: string
 } {
-  const yesterday = liveWindow().latest
+  const yesterday = yesterdayIso()
   return {
     earliest: range.earliest,
     latest: range.latest < yesterday ? yesterday : range.latest,
@@ -72,8 +58,7 @@ export function extendLatestToPresent(range: { earliest: string; latest: string 
 
 /**
  * Optional billing lookback: GitHub Billing Usage APIs are monthly and often
- * retain more history than Copilot metrics. Extending earliest lets the date
- * picker select long cost windows without requiring a year of metrics in DB.
+ * retain more history than Copilot metrics.
  */
 export function applyBillingLookback(range: { earliest: string; latest: string }): {
   earliest: string
@@ -86,32 +71,11 @@ export function applyBillingLookback(range: { earliest: string; latest: string }
   if (Number.isNaN(end.getTime())) return range
 
   const lookback = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - months, end.getUTCDate()))
-  const lookbackDay = toIsoDay(lookback)
+  const lookbackDay = lookback.toISOString().slice(0, 10)
   return {
     earliest: lookbackDay < range.earliest ? lookbackDay : range.earliest,
     latest: range.latest,
   }
-}
-
-/** Extract every `day` (YYYY-MM-DD) field from a mock JSON `day_totals` array. */
-function collectMockDays(mockJson: unknown): string[] {
-  const json = mockJson as { day_totals?: Array<{ day?: string }> };
-  if (!Array.isArray(json.day_totals)) return [];
-  return json.day_totals
-    .map(r => r?.day)
-    .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d));
-}
-
-function mockRange(scope: string): { earliest: string; latest: string } {
-  const isOrg = baseScope(scope || 'organization') === 'organization';
-  const days = isOrg
-    ? [...collectMockDays(mockOrgMetrics), ...collectMockDays(mockOrgUsers)]
-    : [...collectMockDays(mockEntMetrics), ...collectMockDays(mockEntUsers)];
-
-  if (days.length === 0) return liveWindow();
-  // YYYY-MM-DD strings sort lexicographically == chronologically
-  const sorted = days.slice().sort();
-  return { earliest: sorted[0]!, latest: sorted[sorted.length - 1]! };
 }
 
 async function historicalRange(
@@ -154,13 +118,18 @@ export default defineEventHandler(async (event): Promise<DataRange> => {
   const identifier = options.githubOrg || options.githubEnt || '';
 
   if (options.isDataMocked) {
-    return { ...extendLatestToPresent(applyBillingLookback(mockRange(scope))), mode: 'mock' };
+    return {
+      ...extendLatestToPresent(applyBillingLookback(
+        buildMockRange(scope, mockOrgMetrics, mockEntMetrics, mockOrgUsers, mockEntUsers)
+      )),
+      mode: 'mock',
+    };
   }
 
   const historicalEnabled = process.env.ENABLE_HISTORICAL_MODE === 'true';
   const hasDatabase = !!process.env.DATABASE_URL;
 
-  // Direct API mode: skip PostgreSQL entirely unless historical mode or DATABASE_URL is configured.
+  // Direct API mode: skip PostgreSQL unless historical mode or DATABASE_URL is configured.
   if (historicalEnabled || hasDatabase) {
     try {
       const stored = await historicalRange(scope, identifier);

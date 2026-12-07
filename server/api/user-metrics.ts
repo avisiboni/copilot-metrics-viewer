@@ -17,6 +17,8 @@ import { buildAdoptionPhaseView } from '../../shared/utils/ai-adoption-phase';
 import type { AiAdoptionPhaseAggregate } from '../../shared/types/copilot-usage';
 import { parseAiAdoptionPhase } from '../../shared/utils/ai-adoption-phase';
 import { parseMetricsAiCredits } from '../../shared/utils/ai-credits';
+import { restrictUserRowsToSelf } from '../utils/restrict-user-rows';
+import { requireTeamMembershipOrAdmin } from '../utils/team-membership';
 
 interface UserMetricsApiResponse {
   reportStartDay?: string;
@@ -170,6 +172,9 @@ function mapUserRecord(record: Record<string, unknown>): UserUsageRecord {
     totals_by_language_model: Array.isArray(record.totals_by_language_model)
       ? record.totals_by_language_model as UserUsageRecord['totals_by_language_model']
       : undefined,
+    totals_by_client: Array.isArray(record.totals_by_client)
+      ? record.totals_by_client as UserUsageRecord['totals_by_client']
+      : undefined,
     ai_adoption_phase: parseAiAdoptionPhase(record.ai_adoption_phase)
   };
 }
@@ -218,6 +223,13 @@ export default defineEventHandler(async (event: H3Event<EventHandlerRequest>) =>
 
   const options = Options.fromQuery(query, config.public);
 
+  await requireTeamMembershipOrAdmin(
+    event,
+    (options.scope || 'organization') as 'organization' | 'enterprise' | 'team-organization' | 'team-enterprise',
+    options.githubOrg,
+    options.githubTeam,
+  );
+
   const defaultQuota = Number(config.public.enterprisePremiumQuota) || 1000;
   const premiumCreditsFetchEnabled = isPremiumCreditsFetchEnabled(config.public);
   const aiCreditsFetchEnabled = isAiCreditsFetchEnabled(config.public);
@@ -257,6 +269,7 @@ export default defineEventHandler(async (event: H3Event<EventHandlerRequest>) =>
         : undefined;
 
       const adoptionByPhase = await loadAdoptionPhases(options, event.context.headers, logger, users);
+      users = await restrictUserRowsToSelf(event, users, { isMocked: options.isDataMocked });
 
       return {
         reportDay: day,
@@ -304,6 +317,7 @@ export default defineEventHandler(async (event: H3Event<EventHandlerRequest>) =>
       : undefined;
 
     const adoptionByPhase = await loadAdoptionPhases(options, event.context.headers, logger, users);
+    users = await restrictUserRowsToSelf(event, users, { isMocked: options.isDataMocked });
 
     return {
       reportStartDay,
