@@ -1005,7 +1005,7 @@ const he: MessageTree = {
   usageCoaching: {
     panelTitle: 'אימון מודלים ומצבים',
     panelSubtitle:
-      'מפירוט השימוש של GitHub (Plan / Agent / Ask ומודלים) — הכוונה בלבד, לא דירוג.',
+      'מפירוט השימוש של GitHub (מצבים, מודלים, לקוחות, הטמעה) — הכוונה בלבד, לא דירוג. אין טיפים שתלויים ב-GitHub.com (Code Review / coding agent) כשהקוד לא שם.',
     planModeNote:
       'מצב Plan מופיע במדדים כ-{feature} עם מודלים בגרף Model × feature למטה.',
     hints: {
@@ -1020,7 +1020,15 @@ const he: MessageTree = {
       premium_without_plan:
         'נעשה שימוש במודלים פרימיום ({models}) בלי Plan mode — הציעו Plan לתכנון, ואז Agent/עריכה ליישום.',
       high_spend_low_acceptance:
-        'הוצאה נוספת על AI עם קבלה נמוכה ({acceptanceRate}%) — בדקו פרומптים ובחירת מודל; שגרה לא תמיד דורשת פרימיום.',
+        'הוצאה נוספת על AI עם קבלה נמוכה ({acceptanceRate}%) — בדקו פרומפטים ובחירת מודל; שגרה לא תמיד דורשת פרימיום.',
+      surface_completion_heavy:
+        'כ־{completionShare}% מפעילות התכונות היא השלמות קוד — נסו Chat Plan/Agent לתכנון רב־שלבי לפני קבלת הצעות inline.',
+      surface_ask_only:
+        'שימוש הצ\'אט הוא בעיקר Ask ({interactions} אינטראקציות) בלי Plan/Edit/Agent — למשימות גדולות התחילו ב-Plan ואז יישום.',
+      client_heavy:
+        'תעבורת לקוחות מחוץ ל-IDE ({requests} בקשות; מוביל: {topClient}; {clients}) — התאימו אימון לאופן העבודה בפועל (CLI / סוכנים חיצוניים מול IDE).',
+      adoption_nudge:
+        'שלב ההטמעה עדיין מוקדם (phase {phase}) — הרגל שבועי קצר (סשן Plan אחד + משימה אמיתית) עוזר להתקדם ב-cohort.',
     },
   },
   aiChat: {

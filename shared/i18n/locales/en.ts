@@ -1011,7 +1011,7 @@ const en: MessageTree = {
   usageCoaching: {
     panelTitle: 'Models & modes coaching',
     panelSubtitle:
-      'From GitHub usage breakdown (Plan / Agent / Ask modes and models) — guidance only, not a rating.',
+      'From GitHub usage breakdown (modes, models, clients, adoption) — guidance only, not a rating. GitHub.com-only tips (code review / coding agent) are omitted when source code is not on GitHub.',
     planModeNote:
       'Plan mode appears in metrics as feature `{feature}` with models listed under Model × feature in the charts below.',
     hints: {
@@ -1027,6 +1027,14 @@ const en: MessageTree = {
         'Premium models used ({models}) but not in Plan mode — suggest Plan mode for design/refactors, then Agent or edits for implementation.',
       high_spend_low_acceptance:
         'Extra AI spend with low acceptance ({acceptanceRate}%) — review prompts and model choice; routine tasks may not need premium models.',
+      surface_completion_heavy:
+        'About {completionShare}% of recorded feature activity is code completion — try Chat Plan/Agent for multi-step design before accepting inline suggestions.',
+      surface_ask_only:
+        'Chat usage is mostly Ask mode ({interactions} interactions) without Plan, Edit, or Agent — for larger tasks, start in Plan mode then implement.',
+      client_heavy:
+        'Notable non-IDE client traffic ({requests} requests; top: {topClient}; {clients}) — align coaching with how they actually work (CLI / external agents vs IDE).',
+      adoption_nudge:
+        'AI adoption phase is still early (phase {phase}) — keep a short weekly habit (one Plan session + one real task) to move up the cohort.',
     },
   },
   aiChat: {

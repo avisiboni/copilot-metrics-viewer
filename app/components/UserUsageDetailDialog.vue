@@ -412,9 +412,12 @@ export default defineComponent({
         acceptances: u.acceptances,
         totals_by_feature: u.totals_by_feature,
         totals_by_model_feature: u.totals_by_model_feature,
+        totals_by_client: u.totals_by_client,
         ai_credits: u.ai_credits,
         used_agent: u.used_agent,
         used_chat: u.used_chat,
+        used_cli: u.used_cli,
+        ai_adoption_phase: u.ai_adoption_phase,
         engagementScore: insight?.engagementScore,
         acceptanceRate: insight?.rates.acceptanceRate
       })

@@ -57,9 +57,16 @@ Summary of capabilities from recent releases (upstream + extensions). Details: [
 - Heuristic — not a GitHub field; for coaching, not ranking
 - [Usage patterns](../user-guide/usage-patterns)
 
+## Models & modes coaching
+
+- Second block in the **Usage** dialog: hints for Plan / Ask / completion mix, premium models, external clients (`totals_by_client`), adoption phase
+- Built from GitHub API breakdown + in-app if/then rules (`usage-coaching-hints`)
+- **Excludes** Code review / Coding agent tips when source code is not on GitHub
+- [Models & modes coaching](../user-guide/usage-patterns#models--modes-coaching) · [Dialog](../user-guide/ui-reference/user-usage-detail-dialog)
+
 ## User usage detail dialog
 
-- From **Usage & billing** — KPIs, models, Agent/Chat/CLI, PRU
+- From **Users** / **Usage & billing** — KPIs, models, Agent/Chat/CLI, PRU, two coaching blocks
 - [User usage detail](../user-guide/ui-reference/user-usage-detail-dialog)
 
 ## Premium credits (PRU)

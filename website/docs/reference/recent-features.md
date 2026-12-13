@@ -58,9 +58,16 @@ title: שינויים אחרונים
 - היוריסטי — לא שדה GitHub; לאימון ולא לדירוג
 - [דפוסי שימוש](../user-guide/usage-patterns)
 
+## Models & modes coaching
+
+- בלוק שני בדיאלוג **שימוש**: רמזים לפי Plan / Ask / completion, מודלים פרימיום, לקוחות חיצוניים (`totals_by_client`), שלב adoption
+- מבוסס breakdown מ-API של GitHub + כללי if/then בלוח (`usage-coaching-hints`)
+- **לא** כולל טיפי Code review / Coding agent כשהקוד לא ב-GitHub
+- [אימון מודלים ומצבים](../user-guide/usage-patterns#אימון-מודלים-ומצבים-models--modes-coaching) · [דיאלוג](../user-guide/ui-reference/user-usage-detail-dialog)
+
 ## דיאלוג פירוט שימוש למשתמש
 
-- מ-**Usage & billing** — KPIs, מודלים, Agent/Chat/CLI, PRU
+- מ-**Users** / **Usage & billing** — KPIs, מודלים, Agent/Chat/CLI, PRU, שני בלוקי coaching
 - [דיאלוג פירוט משתמש](../user-guide/ui-reference/user-usage-detail-dialog)
 
 ## קרדיט פרימיום (PRU)

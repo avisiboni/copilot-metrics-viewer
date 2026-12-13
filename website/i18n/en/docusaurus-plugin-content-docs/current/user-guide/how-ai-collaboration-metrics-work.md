@@ -204,6 +204,19 @@ No extreme pattern — near org medians.
 
 See also: [Usage patterns](./usage-patterns).
 
+### Two coaching layers in the Usage dialog
+
+| Layer | Based on | Example |
+|-------|----------|---------|
+| **Coaching recommendations** | Pattern + org percentiles | High volume / low keep → repo instructions, scoped prompts |
+| **Models & modes** | GitHub breakdown: Plan/Ask/completion, models, `totals_by_client`, adoption phase | “Agent without Plan” / “heavy opencode traffic” |
+
+:::tip What is excluded
+**Code review** and **Coding agent** (GitHub.com) tips are **not** emitted when source code is not on GitHub — they are not relevant in that setup.
+:::
+
+Details + screenshots: [Models & modes coaching](./usage-patterns#models--modes-coaching).
+
 ---
 
 ## 4. Two scores

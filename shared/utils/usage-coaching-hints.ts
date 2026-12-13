@@ -1,4 +1,10 @@
-import type { UserAiCredits, UsageFeatureTotal, UsageModelFeatureTotal } from '../types/copilot-usage'
+import type {
+  AiAdoptionPhase,
+  UsageClientTotal,
+  UsageFeatureTotal,
+  UsageModelFeatureTotal,
+  UserAiCredits
+} from '../types/copilot-usage'
 import { usageNumber } from '../types/copilot-usage'
 
 export type UsageCoachingHintId =
@@ -8,6 +14,10 @@ export type UsageCoachingHintId =
   | 'no_premium_models'
   | 'premium_without_plan'
   | 'high_spend_low_acceptance'
+  | 'surface_completion_heavy'
+  | 'surface_ask_only'
+  | 'client_heavy'
+  | 'adoption_nudge'
 
 export type UsageCoachingHintPriority = 'high' | 'medium' | 'low'
 
@@ -24,15 +34,21 @@ export interface UsageCoachingHintInput {
   acceptances: number
   totals_by_feature?: UsageFeatureTotal[]
   totals_by_model_feature?: UsageModelFeatureTotal[]
+  totals_by_client?: UsageClientTotal[]
   ai_credits?: UserAiCredits
   used_agent?: boolean
   used_chat?: boolean
+  used_cli?: boolean
+  ai_adoption_phase?: AiAdoptionPhase
   engagementScore?: number
   acceptanceRate?: number
 }
 
 export const PLAN_MODE_FEATURE = 'chat_panel_plan_mode'
 export const AGENT_MODE_FEATURE = 'chat_panel_agent_mode'
+export const ASK_MODE_FEATURE = 'chat_panel_ask_mode'
+export const EDIT_MODE_FEATURE = 'chat_panel_edit_mode'
+export const CODE_COMPLETION_FEATURE = 'code_completion'
 
 const PREMIUM_MODEL_PATTERNS = [
   /opus/i,
@@ -62,10 +78,19 @@ function featureInteractions(
     .reduce((sum, r) => sum + usageNumber(r.user_initiated_interaction_count), 0)
 }
 
+function totalFeatureInteractions(rows: UsageFeatureTotal[] | undefined): number {
+  if (!rows?.length) return 0
+  return rows.reduce(
+    (sum, r) => sum + usageNumber(r.user_initiated_interaction_count),
+    0
+  )
+}
+
 function hasBreakdown(input: UsageCoachingHintInput): boolean {
   return (
     (input.totals_by_feature?.length ?? 0) > 0
     || (input.totals_by_model_feature?.length ?? 0) > 0
+    || (input.totals_by_client?.length ?? 0) > 0
   )
 }
 
@@ -115,6 +140,26 @@ function formatModelList(models: string[], max = 3): string {
   return rest > 0 ? `${shown.join(', ')} +${rest}` : shown.join(', ')
 }
 
+function clientRequestTotal(rows: UsageClientTotal[] | undefined): number {
+  if (!rows?.length) return 0
+  return rows.reduce((sum, r) => sum + usageNumber(r.request_count), 0)
+}
+
+function topClients(
+  rows: UsageClientTotal[] | undefined,
+  max = 3
+): Array<{ client: string; requests: number }> {
+  if (!rows?.length) return []
+  return [...rows]
+    .map((r) => ({
+      client: (r.client || '').trim() || 'unknown',
+      requests: usageNumber(r.request_count)
+    }))
+    .filter((r) => r.requests > 0)
+    .sort((a, b) => b.requests - a.requests)
+    .slice(0, max)
+}
+
 export function buildUsageCoachingHints(input: UsageCoachingHintInput): UsageCoachingHint[] {
   const hints: UsageCoachingHint[] = []
   const interactions = usageNumber(input.interactions)
@@ -136,10 +181,22 @@ export function buildUsageCoachingHints(input: UsageCoachingHintInput): UsageCoa
   }
 
   const planInteractions = featureInteractions(input.totals_by_feature, PLAN_MODE_FEATURE)
+  const askInteractions = featureInteractions(input.totals_by_feature, ASK_MODE_FEATURE)
+  const editInteractions = featureInteractions(input.totals_by_feature, EDIT_MODE_FEATURE)
+  const agentModeInteractions = featureInteractions(input.totals_by_feature, AGENT_MODE_FEATURE)
+  const completionInteractions = featureInteractions(
+    input.totals_by_feature,
+    CODE_COMPLETION_FEATURE
+  )
+  const featureTotal = totalFeatureInteractions(input.totals_by_feature)
   const planModels = modelsForFeature(input.totals_by_model_feature, PLAN_MODE_FEATURE)
   const premiumModels = premiumModelsUsed(input.totals_by_model_feature)
   const aiUsed = usageNumber(input.ai_credits?.used)
   const aiUsd = usageNumber(input.ai_credits?.netAmount)
+  const chatSurface =
+    askInteractions + editInteractions + agentModeInteractions + planInteractions
+  const clientRequests = clientRequestTotal(input.totals_by_client)
+  const clients = topClients(input.totals_by_client)
 
   if (planInteractions > 0) {
     hints.push({
@@ -184,7 +241,65 @@ export function buildUsageCoachingHints(input: UsageCoachingHintInput): UsageCoa
     })
   }
 
+  // Surface mix: completion-heavy or Ask-only (no Plan/Agent/Edit).
+  if (active && featureTotal >= 15) {
+    const completionShare = completionInteractions / featureTotal
+    if (completionShare >= 0.7 && chatSurface < Math.max(5, featureTotal * 0.1)) {
+      hints.push({
+        id: 'surface_completion_heavy',
+        priority: 'medium',
+        params: {
+          completionShare: Math.round(completionShare * 100)
+        }
+      })
+    } else if (
+      askInteractions >= 10
+      && planInteractions === 0
+      && agentModeInteractions === 0
+      && editInteractions === 0
+      && askInteractions >= chatSurface * 0.9
+    ) {
+      hints.push({
+        id: 'surface_ask_only',
+        priority: 'medium',
+        params: { interactions: askInteractions }
+      })
+    }
+  }
+
+  // Non-IDE clients (OpenCode, Claude Code, Codex, …) with material traffic.
+  // Note: GitHub.com-only surfaces (code review / coding agent) are intentionally
+  // omitted — Menora source code is not hosted on GitHub.
+  if (active && clientRequests >= 20 && clients.length > 0) {
+    const top = clients[0]
+    const share =
+      interactions > 0
+        ? Math.min(100, Math.round((clientRequests / Math.max(interactions, clientRequests)) * 100))
+        : 100
+    if (share >= 25 || clientRequests >= 40) {
+      hints.push({
+        id: 'client_heavy',
+        priority: 'low',
+        params: {
+          clients: clients.map((c) => c.client).join(', '),
+          requests: clientRequests,
+          topClient: top.client
+        }
+      })
+    }
+  }
+
+  // Adoption phase nudge for early cohorts with enough activity days signal.
+  const phase = input.ai_adoption_phase?.phase
+  if (active && (phase === 0 || phase === 1)) {
+    hints.push({
+      id: 'adoption_nudge',
+      priority: phase === 0 ? 'medium' : 'low',
+      params: { phase }
+    })
+  }
+
   return hints
     .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority])
-    .slice(0, 4)
+    .slice(0, 5)
 }

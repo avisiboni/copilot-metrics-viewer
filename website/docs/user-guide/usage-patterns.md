@@ -166,7 +166,7 @@ flowchart TD
 | לא PR / review | מדדי PR נמצאים ב-adoption cohort, לא בדפוס שימוש |
 | שפה / locale | תוויות מתורגמות (עברית / English) — הלוגיקה זהה |
 
-## המלצות אימון (חדש)
+## המלצות אימון (לפי דפוס)
 
 בדיאלוג **שימוש**, מתחת לדפוס מופיע בלוק **המלצות אימון**:
 
@@ -180,6 +180,43 @@ flowchart TD
 דוגמה: **הרבה ניסיונות, מעט שמירה** → הוספת `copilot-instructions`, בקשות ממוקדות, Chat לרפקטור, pairing עם עמית, בדיקת מודל.
 
 ריחוף על צ'יפ הדפוס בטבלה מציג גם שורת סיכום של ההמלצה.
+
+## אימון מודלים ומצבים (Models & modes coaching)
+
+שכבת coaching **שנייה** באותו דיאלוג — לא לפי אחוזוני ארגון, אלא לפי **פירוט GitHub** של תכונות, מודלים ולקוחות.
+
+![פאנל Models & modes coaching](/img/ui/models-modes-coaching-panel.png)
+
+### על מה זה מבוסס
+
+| שכבה | מקור נתונים | מה היא עונה |
+|------|-------------|-------------|
+| **דפוס שימוש + המלצות** | ספירות גולמיות (אינטראקציות / יצירות / קבלות / LoC) מול קוהורט הארגון | *איך* נראית הפעילות ביחס לעמיתים |
+| **Models & modes coaching** | `totals_by_feature`, `totals_by_model_feature`, `totals_by_client`, `ai_credits`, `ai_adoption_phase` | *באילו מצבים/מודלים/לקוחות* השתמשו — ומה כדאי לנסות |
+
+:::info לא טיפים של GitHub.com בלבד
+כשהקוד **לא** מתארח ב-GitHub, הלוח **לא** מציע טיפי **Code review** או **Coding agent** (שניהם תלויים ב-issues/PRs ב-GitHub.com). עדיין מוצגים צ'יפים/עמודות מידע אם GitHub מחזיר את השדות.
+:::
+
+### רמזים אפשריים (hints)
+
+| מזהה | מתי מופיע (תמצית) | מטרת האימון |
+|------|-------------------|-------------|
+| `plan_mode_summary` | יש שימוש ב-Plan mode | סיכום כמה ואילו מודלים ב-Plan |
+| `no_plan_mode` | יש Chat/Agent בלי Plan | להציע Plan לתכנון רב־שלבי |
+| `premium_without_plan` | מודלים פרימיום בלי Plan | Plan לפני Agent/עריכה |
+| `no_premium_models` | פעילות בלי מודלים פרימיום | אופציונלי לתכנון מורכב |
+| `high_spend_low_acceptance` | קרדיטי AI / $ גבוה + קבלה נמוכה | עלות מול ערך — לא «דירוג» |
+| `surface_completion_heavy` | ≥~70% מהפעילות היא `code_completion` | לנסות Chat Plan/Agent |
+| `surface_ask_only` | צ'אט בעיקר Ask בלי Plan/Edit/Agent | להתחיל ב-Plan למשימות גדולות |
+| `client_heavy` | תעבורה משמעותית מ-`totals_by_client` | להתאים coaching ל-CLI / לקוחות חיצוניים |
+| `adoption_nudge` | `ai_adoption_phase` = 0 או 1 | הרגל הטמעה קצר (Plan + משימה) |
+
+עד **5** רמזים מוצגים, ממוינים לפי עדיפות (high → low).
+
+![דיאלוג שימוש עם Coaching](/img/ui/models-modes-coaching-dialog.png)
+
+קוד: `shared/utils/usage-coaching-hints.ts` · בדיקות: `tests/usage-coaching-hints.spec.ts` · תצוגה: `UserUsageInsightPanel`.
 
 ## שימוש מומלץ למנהלי Copilot
 
@@ -196,11 +233,14 @@ flowchart TD
 | `shared/types/usage-pattern.ts` | טיפוסים |
 | `app/composables/useUsagePatternInsights.ts` | חיבור ל-Vue |
 | `app/components/BrandUsagePatternChip.vue` | צ'יפ בטבלה |
-| `app/components/UserUsageInsightPanel.vue` | פאנל בדיאלוג |
+| `app/components/UserUsageInsightPanel.vue` | פאנל בדיאלוג (דפוס + המלצות + Models & modes) |
+| `shared/utils/usage-coaching-hints.ts` | רמזי Models & modes coaching |
+| `shared/utils/usage-pattern-recommendations.ts` | המלצות לפי דפוס |
 | `app/components/BrandUsersTopKpiRow.vue` | 5 מובילים לפי יעילות (Users) |
 | `shared/utils/users-top-kpi.ts` | `pickTopUsersByCopilotQuality` / `pickTopUsersByEngagement` |
 | `shared/utils/copilot-quality-score.ts` | ציון יעילות 0–100 |
 | `tests/usage-pattern-insights.spec.ts` | בדיקות יחידה |
+| `tests/usage-coaching-hints.spec.ts` | בדיקות Models & modes |
 | `tests/users-top-kpi.spec.ts` | בדיקות top-N |
 | `tests/copilot-quality-score.spec.ts` | בדיקות ציון יעילות |
 
