@@ -4,7 +4,7 @@ title: User usage detail dialog
 
 # User usage detail dialog
 
-![User usage detail dialog](/img/ui/user-usage-detail-dialog.png)
+![User usage detail dialog with coaching](/img/ui/user-usage-detail-dialog-coaching.png)
 
 > **Where to open:** **Users** or **Usage & billing** tab → **Usage** button on a row (or click user name on Usage & billing).
 
@@ -19,11 +19,17 @@ Modal dialog with per-user detail for the active report range.
 | **Pattern chip** | Label (e.g. Balanced, Volume adopter) — [Usage patterns](../usage-patterns) |
 | **Confidence** | Low / medium / high — from total activity |
 | **Engagement score** | 0–100 vs most active user in cohort |
+| **Coaching recommendations** | Headline + actions from pattern/percentiles — [Pattern-based coaching](../usage-patterns#pattern-based-coaching-recommendations) |
+| **Models & modes coaching** | Hints from GitHub feature/model/client breakdown — [Models & modes coaching](../usage-patterns#models--modes-coaching) |
 | **Derived rates table** | Value, org median, percentile, **formula** |
 | **Raw totals** | Interactions, generations, acceptances, LoC — with percentile and median |
 
+![Models & modes coaching panel](/img/ui/models-modes-coaching-panel.png)
+
 :::info
-Usage patterns are computed in the dashboard — not from GitHub API. For coaching, not performance ratings.
+Usage patterns and pattern recommendations are computed in the dashboard — not GitHub API fields.  
+Models & modes coaching **reads** GitHub breakdown fields, but the tip text is heuristic in-app.  
+Both are for coaching, not performance ratings. Code review / Coding agent tips are **not** emitted when source code is not on GitHub.
 :::
 
 ## Dialog header

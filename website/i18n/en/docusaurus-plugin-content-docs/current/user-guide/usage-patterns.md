@@ -166,12 +166,65 @@ With fewer events, pattern labels are less reliable — watch **Insufficient dat
 | No PR metrics | PR stats live in adoption cohorts, not usage patterns |
 | i18n | Labels translated (Hebrew / English) — same logic |
 
+## Pattern-based coaching recommendations
+
+In the **Usage** dialog, under the pattern, a **Coaching recommendations** block appears:
+
+| Element | Meaning |
+|---------|---------|
+| **Effectiveness tag** | e.g. high volume / low keep, strong fit, idle seat |
+| **Headline** | One-sentence summary vs the org |
+| **Action list** | 3–5 practical steps (repo instructions, Chat, pairing, champions, …) |
+
+Rules are if/then on pattern + percentiles + Agent/Chat/CLI + top model.  
+Example: **High try, low keep** → add `copilot-instructions`, scoped prompts, Chat for refactors, peer pairing, review model choice.
+
+Hovering the pattern chip in the table also shows a one-line recommendation summary.
+
+## Models & modes coaching
+
+A **second** coaching layer in the same dialog — not org percentiles, but GitHub **feature / model / client** breakdown.
+
+![Models & modes coaching panel](/img/ui/models-modes-coaching-panel.png)
+
+### What it is based on
+
+| Layer | Data source | Answers |
+|-------|-------------|---------|
+| **Usage pattern + recommendations** | Raw counts (interactions / generations / acceptances / LoC) vs org cohort | *How* activity looks vs peers |
+| **Models & modes coaching** | `totals_by_feature`, `totals_by_model_feature`, `totals_by_client`, `ai_credits`, `ai_adoption_phase` | *Which* modes/models/clients they used — and what to try next |
+
+:::info No GitHub.com-only tips
+When source code is **not** hosted on GitHub, the dashboard **does not** emit **Code review** or **Coding agent** coaching tips (both need issues/PRs on GitHub.com). Info chips/columns may still show if GitHub returns the fields.
+:::
+
+### Possible hints
+
+| Id | When it appears (summary) | Coaching intent |
+|----|---------------------------|-----------------|
+| `plan_mode_summary` | Plan mode used | Summarize Plan usage + models |
+| `no_plan_mode` | Chat/Agent without Plan | Suggest Plan for multi-step design |
+| `premium_without_plan` | Premium models without Plan | Plan before Agent/edits |
+| `no_premium_models` | Active without premium models | Optional for complex planning |
+| `high_spend_low_acceptance` | High AI credits/$ + low acceptance | Cost vs value — not a rating |
+| `surface_completion_heavy` | ≥~70% activity is `code_completion` | Try Chat Plan/Agent |
+| `surface_ask_only` | Chat mostly Ask without Plan/Edit/Agent | Start in Plan for larger tasks |
+| `client_heavy` | Material `totals_by_client` traffic | Align coaching with CLI / external clients |
+| `adoption_nudge` | `ai_adoption_phase` 0 or 1 | Short weekly habit (Plan + real task) |
+
+Up to **5** hints, sorted by priority (high → low).
+
+![Usage dialog with coaching](/img/ui/models-modes-coaching-dialog.png)
+
+Code: `shared/utils/usage-coaching-hints.ts` · tests: `tests/usage-coaching-hints.spec.ts` · UI: `UserUsageInsightPanel`.
+
 ## Recommended use for Copilot admins
 
 1. **Idle seats** — **Underuse** + low engagement score.
 2. **Acceptance coaching** — **Active reviewer** / **High try, low keep** — context, model, repo instructions.
-3. **Champions** — **Power user** / **Efficient adopter** / **Volume adopter** (אימוץ נרחב) — share with the team; emphasize review quality, not only volume.
-4. **Do not use for ranking** — patterns for questions and trends, not individual KPIs or bonuses.
+3. **Modes & models** — Plan mode, premium-without-plan, completion-heavy, external clients.
+4. **Champions** — **Power user** / **Efficient adopter** / **Volume adopter** (אימוץ נרחב) — share with the team; emphasize review quality, not only volume.
+5. **Do not use for ranking** — patterns for questions and trends, not individual KPIs or bonuses.
 
 ## Code (for developers)
 
@@ -181,11 +234,14 @@ With fewer events, pattern labels are less reliable — watch **Insufficient dat
 | `shared/types/usage-pattern.ts` | Types |
 | `app/composables/useUsagePatternInsights.ts` | Vue integration |
 | `app/components/BrandUsagePatternChip.vue` | Table chip |
-| `app/components/UserUsageInsightPanel.vue` | Dialog panel |
+| `app/components/UserUsageInsightPanel.vue` | Dialog panel (pattern + recommendations + Models & modes) |
+| `shared/utils/usage-coaching-hints.ts` | Models & modes coaching hints |
+| `shared/utils/usage-pattern-recommendations.ts` | Pattern-based recommendations |
 | `app/components/BrandUsersTopKpiRow.vue` | Top 5 by effectiveness (Users) |
 | `shared/utils/users-top-kpi.ts` | `pickTopUsersByCopilotQuality` / `pickTopUsersByEngagement` |
 | `shared/utils/copilot-quality-score.ts` | Effectiveness score 0–100 |
 | `tests/usage-pattern-insights.spec.ts` | Unit tests |
+| `tests/usage-coaching-hints.spec.ts` | Models & modes tests |
 | `tests/users-top-kpi.spec.ts` | Top-N unit tests |
 | `tests/copilot-quality-score.spec.ts` | Effectiveness score tests |
 
