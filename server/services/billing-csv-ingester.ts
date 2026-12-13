@@ -20,20 +20,12 @@
  * back to bare ofetch in standalone (sync container) contexts.
  */
 
-import { $fetch as _ofetch } from 'ofetch';
-// Look up $fetch lazily so tests that reassign globalThis.$fetch after this
-// module is imported are respected. Capturing at module-load would freeze
-// the reference before vitest's test-file overrides run.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function _fetch(url: string, opts: any): Promise<any> {
-  const f = typeof $fetch !== 'undefined' ? ($fetch as any) : _ofetch;
-  return f(url, opts);
-}
+import { $fetch as _ofetch, type FetchOptions } from 'ofetch';
+import type { PoolClient } from 'pg';
 
 import {
   updateBillingCsvJob,
   getBillingCsvJob,
-  type BillingCsvJob,
   type BillingCsvJobStatus,
 } from '../storage/billing-csv-sync-status-storage';
 import {
@@ -44,6 +36,15 @@ import {
 import { parseBillingCsv, type ParsedBillingRow } from './billing-csv-parser';
 import { getPool } from '../storage/db';
 import { findBillingCsvGaps, subtractRanges } from './billing-credit-reader';
+// Look up $fetch lazily so tests that reassign globalThis.$fetch after this
+// module is imported are respected. Capturing at module-load would freeze
+// the reference before vitest's test-file overrides run.
+function _fetch<T>(url: string, opts: FetchOptions<'json'>): Promise<T>;
+function _fetch(url: string, opts: FetchOptions<'text'>): Promise<string>;
+function _fetch(url: string, opts: FetchOptions<'json'> | FetchOptions<'text'>): Promise<unknown> {
+  const f = typeof $fetch !== 'undefined' ? ($fetch as typeof _ofetch) : _ofetch;
+  return opts.responseType === 'text' ? f<unknown, 'text'>(url, opts) : f<unknown, 'json'>(url, opts as FetchOptions<'json'>);
+}
 
 const GITHUB_API_BASE = process.env.NUXT_GITHUB_API_BASE_URL || 'https://api.github.com';
 const GITHUB_API_VERSION = '2026-03-10';
@@ -263,12 +264,16 @@ async function runChunk(input: ChunkInput): Promise<ChunkResult> {
     aic_quantity: r.aic_quantity,
     aic_gross_amount: r.aic_gross_amount,
     total_monthly_quota: r.total_monthly_quota,
+    input: r.input,
+    output: r.output,
+    cache_read: r.cache_read,
+    cache_write: r.cache_write,
   }));
 
-  await transactional(async () => {
-    await deleteBillingCreditRowsForRange(input.enterprise, input.startDate, input.endDate);
+  await transactional(async client => {
+    await deleteBillingCreditRowsForRange(input.enterprise, input.startDate, input.endDate, client);
     if (rowsForDb.length > 0) {
-      await upsertBillingCreditRows(rowsForDb);
+      await upsertBillingCreditRows(rowsForDb, client);
     }
   });
 
@@ -286,7 +291,7 @@ async function postReport(
   endDate: string,
 ): Promise<GithubReportResponse> {
   const url = `${GITHUB_API_BASE}/enterprises/${enterprise}/settings/billing/reports`;
-  return await _fetch(url, {
+  return await _fetch<GithubReportResponse>(url, {
     method: 'POST',
     headers: {
       Accept: 'application/vnd.github+json',
@@ -313,14 +318,14 @@ async function pollUntilCompleted(
   const deadline = now() + POLL_TIMEOUT_MS;
   let pollCount = 0;
   while (now() < deadline) {
-    const resp = await _fetch(url, {
+    const resp = await _fetch<GithubReportResponse>(url, {
       method: 'GET',
       headers: {
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${token}`,
         'X-GitHub-Api-Version': GITHUB_API_VERSION,
       },
-    }) as GithubReportResponse;
+    });
 
     if (resp.status === 'completed') return resp;
     if (resp.status === 'failed') {
@@ -342,27 +347,15 @@ async function downloadCsv(url: string): Promise<string> {
 }
 
 /**
- * Run `fn` inside a Postgres transaction. Rolls back on throw. Uses the
- * shared pool's BEGIN/COMMIT — for now we don't expose the client to `fn`
- * because both delete and upsert helpers use the pool directly. The window
- * for partial writes is the time between DELETE and UPSERT; both are on
- * the same connection inside a BEGIN, so a crash leaves the table
- * unchanged.
+ * Run all chunk replacement writes on the same checked-out client.
+ * Pool queries use other connections and cannot participate in this transaction.
  */
-async function transactional(fn: () => Promise<void>): Promise<void> {
+async function transactional(fn: (client: PoolClient) => Promise<void>): Promise<void> {
   const pool = getPool();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    // Make pool.query temporarily route through `client` — easiest way is to
-    // let storage helpers continue to use pool.query but rely on Postgres
-    // single-connection semantics. To keep things truly atomic we run BOTH
-    // statements explicitly on this client connection rather than via the
-    // helpers.
-    // For now we accept that storage helpers fan out to pool.query() and the
-    // window between DELETE and UPSERT is < ms; transactional() is reserved
-    // for future hardening.
-    await fn();
+    await fn(client);
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});

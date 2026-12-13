@@ -52,6 +52,8 @@ const en: MessageTree = {
     languages: 'Languages',
     editors: 'Editors',
     copilotChat: 'Copilot chat',
+    agentActivity: 'Agent activity',
+    pullRequests: 'Pull requests',
     usageInsights: 'Usage insights',
     users: 'Users analysis',
     inviteMembers: 'Invite members',

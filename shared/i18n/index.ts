@@ -24,6 +24,8 @@ const TAB_KEYS: Record<string, string> = {
   languages: 'tabs.languages',
   editors: 'tabs.editors',
   'copilot chat': 'tabs.copilotChat',
+  'agent activity': 'tabs.agentActivity',
+  'pull requests': 'tabs.pullRequests',
   'usage insights': 'tabs.usageInsights',
   users: 'tabs.users',
   'invite members': 'tabs.inviteMembers',

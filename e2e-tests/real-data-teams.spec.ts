@@ -21,7 +21,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 import { DashboardPage } from './pages/DashboardPage';
-import { UserMetricsTab } from './pages/UserMetricsTab';
+import type { UserMetricsTab } from './pages/UserMetricsTab';
 
 // Skip entire file when running with mock data (CI/Docker).
 // Note: playwright.config.ts forces NUXT_PUBLIC_IS_DATA_MOCKED=true at import time,
@@ -253,10 +253,10 @@ test.describe('Teams comparison (cody-test-org)', () => {
     });
 
     test('comparison charts are visible', tag, async () => {
-        const languageChart = dashboard.page.getByText('Language Usage — by Team');
-        await expect(languageChart).toBeVisible();
+        const locChart = dashboard.page.getByText('Agent share of Copilot-added LOC — over time');
+        await expect(locChart).toBeVisible();
 
-        const editorChart = dashboard.page.getByText('Editor Usage — by Team');
+        const editorChart = dashboard.page.getByText('Editor Usage (% of interactions) — by Team');
         await expect(editorChart).toBeVisible();
     });
 });

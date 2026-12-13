@@ -20,10 +20,12 @@
  *   - We do NOT validate the SKU enum — accept whatever GitHub emits
  *     (new SKUs will appear as the API evolves; we don't want hard-coded lists
  *     to drop rows silently).
- *   - We DO require the column ORDER above, because GitHub's CSV is
- *     positional. If the header re-orders columns we throw — better to fail
- *     loudly than mis-map an `amount` column.
- *   - Unknown / extra columns past column 17 are ignored.
+ *   - We require every column above by NAME but not by position: GitHub has
+ *     added columns mid-header before (e.g. `user_id` after `username`), so
+ *     positional mapping would mis-assign amounts. Missing required columns
+ *     throw; unknown extra columns are ignored.
+ *   - Optional input, output, cache_read and cache_write columns are mapped by
+ *     name too.
  */
 
 export interface ParsedBillingRow {
@@ -44,19 +46,28 @@ export interface ParsedBillingRow {
   cost_center_name: string;
   aic_quantity: number;
   aic_gross_amount: number;
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
 }
 
-const EXPECTED_COLUMNS = [
+const REQUIRED_COLUMNS = [
   'date', 'username', 'product', 'sku', 'model', 'quantity', 'unit_type',
   'applied_cost_per_quantity', 'gross_amount', 'discount_amount',
   'net_amount', 'total_monthly_quota', 'organization', 'repository',
   'cost_center_name', 'aic_quantity', 'aic_gross_amount',
 ] as const;
 
+const EXPECTED_COLUMNS = [
+  ...REQUIRED_COLUMNS, 'input', 'output', 'cache_read', 'cache_write',
+] as const;
+
 const NUMERIC_COLUMNS = new Set([
   'quantity', 'applied_cost_per_quantity', 'gross_amount',
   'discount_amount', 'net_amount', 'total_monthly_quota',
   'aic_quantity', 'aic_gross_amount',
+  'input', 'output', 'cache_read', 'cache_write',
 ]);
 
 const BOM = '\uFEFF';
@@ -76,7 +87,7 @@ export function parseBillingCsv(csv: string): ParsedBillingRow[] {
   if (!csv) return [];
 
   // Strip UTF-8 BOM (GitHub always emits one) before splitting on lines so
-  // the header parser doesn't see "﻿date" as the first column name.
+  // the header parser doesn't see a BOM-prefixed "date" as the first column name.
   const cleaned = csv.startsWith(BOM) ? csv.slice(BOM.length) : csv;
 
   // Split on \r\n or \n. Skip trailing blank line.
@@ -89,34 +100,35 @@ export function parseBillingCsv(csv: string): ParsedBillingRow[] {
   const out: ParsedBillingRow[] = [];
   for (let i = 1; i < lines.length; i++) {
     const cells = parseCsvLine(lines[i]!);
-    if (cells.length < EXPECTED_COLUMNS.length) {
+    if (cells.length < REQUIRED_COLUMNS.length) {
       throw new BillingCsvParseError(
-        `Row ${i + 1}: expected at least ${EXPECTED_COLUMNS.length} columns, got ${cells.length}`,
+        `Row ${i + 1}: expected at least ${REQUIRED_COLUMNS.length} columns, got ${cells.length}`,
       );
     }
-    out.push(buildRow(cells));
+    out.push(buildRow(cells, header));
   }
   return out;
 }
 
 function validateHeader(header: string[]): void {
-  // We require the FIRST 17 columns to be exactly our expected set, in order.
-  // Extra trailing columns are tolerated (future GitHub additions won't break us).
-  for (let i = 0; i < EXPECTED_COLUMNS.length; i++) {
-    const expected = EXPECTED_COLUMNS[i];
-    const got = header[i];
-    if (got !== expected) {
-      throw new BillingCsvParseError(
-        `Header column ${i + 1}: expected "${expected}", got "${got}". ` +
-        `Full header: ${header.join(',')}`,
-      );
-    }
+  // Columns are mapped by name, so GitHub can add columns anywhere (e.g.
+  // `user_id` after `username`) without breaking us. Only missing required
+  // columns are an error.
+  const missing = REQUIRED_COLUMNS.filter(c => !header.includes(c));
+  if (missing.length > 0) {
+    throw new BillingCsvParseError(
+      `Missing required column(s): ${missing.join(', ')}. ` +
+      `Full header: ${header.join(',')}`,
+    );
   }
 }
 
-function buildRow(cells: string[]): ParsedBillingRow {
+function buildRow(cells: string[], header: string[]): ParsedBillingRow {
   const get = (col: typeof EXPECTED_COLUMNS[number]): string => {
-    const idx = EXPECTED_COLUMNS.indexOf(col);
+    const idx = header.indexOf(col);
+    if (idx >= cells.length) {
+      throw new BillingCsvParseError(`Column "${col}": missing cell`);
+    }
     return cells[idx] ?? '';
   };
   const num = (col: typeof EXPECTED_COLUMNS[number]): number => {
@@ -152,6 +164,10 @@ function buildRow(cells: string[]): ParsedBillingRow {
     cost_center_name: get('cost_center_name'),
     aic_quantity: num('aic_quantity'),
     aic_gross_amount: num('aic_gross_amount'),
+    input: num('input'),
+    output: num('output'),
+    cache_read: num('cache_read'),
+    cache_write: num('cache_write'),
   };
 }
 

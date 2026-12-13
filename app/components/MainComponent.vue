@@ -205,6 +205,16 @@
                   :usage="originalMetrics"
                   :date-range-description="dateRangeDescription"
                 />
+                <AgentActivityViewer
+                  v-if="item === 'agent activity'"
+                  :report-data="reportData"
+                  :date-range-description="dateRangeDescription"
+                />
+                <PullRequestViewer
+                  v-if="item === 'pull requests'"
+                  :report-data="reportData"
+                  :date-range-description="dateRangeDescription"
+                />
                 <AgentModeViewer
                   v-if="item === 'usage insights'"
                   :original-metrics="originalMetrics"
@@ -277,6 +287,7 @@
     :metrics="metrics"
     :seats="seats"
     :total-seats="seats.length"
+    :report-data="reportData"
   />
 </template>
 <script lang='ts'>
@@ -285,6 +296,7 @@ import type { CopilotMetrics } from '@/model/Copilot_Metrics';
 import type { AiAdoptionPhaseAggregate } from '../../shared/types/copilot-usage';
 import type { MetricsApiResponse } from '@/types/metricsApiResponse';
 import type { Seat } from "@/model/Seat";
+import type { ReportDayTotals } from '../../server/services/github-copilot-usage-api';
 import type { H3Error } from 'h3'
 
 //Components
@@ -295,6 +307,8 @@ import SeatsAnalysisViewer from './SeatsAnalysisViewer.vue'
 import TeamsComponent from './TeamsComponent.vue'
 import ApiResponse from './ApiResponse.vue'
 import AgentModeViewer from './AgentModeViewer.vue'
+import AgentActivityViewer from './AgentActivityViewer.vue'
+import PullRequestViewer from './PullRequestViewer.vue'
 import DateRangeSelector from './DateRangeSelector.vue'
 import UserMetricsViewer from './UserMetricsViewer.vue'
 import UsageBillingViewer from './UsageBillingViewer.vue'
@@ -328,6 +342,8 @@ const TAB_ICONS: Record<string, string> = {
   languages: 'mdi-code-tags',
   editors: 'mdi-application-outline',
   'copilot chat': 'mdi-chat-outline',
+  'agent activity': 'mdi-robot-outline',
+  'pull requests': 'mdi-source-pull',
   'usage insights': 'mdi-chart-timeline-variant',
   users: 'mdi-account-outline',
   'usage report': 'mdi-file-chart-outline',
@@ -349,6 +365,8 @@ export default defineNuxtComponent({
     TeamsComponent,
     ApiResponse,
     AgentModeViewer,
+    AgentActivityViewer,
+    PullRequestViewer,
     DateRangeSelector,
     UserMetricsViewer,
     UsageBillingViewer,
@@ -509,6 +527,7 @@ export default defineNuxtComponent({
 
         this.metrics = response.metrics || [];
         this.originalMetrics = response.usage || [];
+        this.reportData = response.reportData || [];
         this.adoptionByPhase = response.adoptionByPhase || [];
         this.metricsReady = true;
 
@@ -549,6 +568,11 @@ export default defineNuxtComponent({
           case 500:
             this.apiError = translate('errors.serverError', { message: error.message || '' });
             break;
+          case 403: {
+            const ghMessage = error?.data?.message || error.message || '';
+            this.apiError = `403 Forbidden from GitHub: ${ghMessage}. Common causes: (1) classic PAT missing 'read:org' scope, (2) fine-grained PAT not supported for this endpoint, (3) account lacks required role, or (4) PAT not SSO-authorized for this org.`;
+            break;
+          }
           default:
             this.apiError = translate('errors.generic', {
               status: error.statusCode,
@@ -564,6 +588,8 @@ export default defineNuxtComponent({
     return {
       tabItems: [
         'copilot chat',
+        'agent activity',
+        'pull requests',
         'users',
         'usage report',
         'invite members',
@@ -583,6 +609,7 @@ export default defineNuxtComponent({
       metricsReady: false,
       metrics: [] as Metrics[],
       originalMetrics: [] as CopilotMetrics[],
+      reportData: [] as ReportDayTotals[],
       adoptionByPhase: [] as AiAdoptionPhaseAggregate[],
       seatsReady: false,
       seats: [] as Seat[],

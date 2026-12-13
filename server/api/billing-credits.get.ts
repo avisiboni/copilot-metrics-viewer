@@ -1,3 +1,5 @@
+import { createLogger } from '../utils/logger';
+
 /**
  * GET /api/billing-credits — admin only
  *
@@ -32,13 +34,14 @@
 
 import { Options } from '@/model/Options';
 import { requireUsageAdmin } from '../utils/usage-admin';
+import { emitAuditEvent } from '../utils/audit';
 import { buildBillingApiUrl } from '../utils/billing-url';
 import {
   decideSource,
   resolveWindow,
   aggregateForBilling,
 } from '../services/billing-credit-reader';
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+
 import mockBilling from '../../public/mock-data/billing-credits.json';
 
 export interface BillingUsageItem {
@@ -64,6 +67,11 @@ export interface BillingCreditsResponse {
   organization?: string;
   enterprise?: string;
   user?: string;
+  identityReconciliation?: 'unknown';
+  monthlyQuota?: number;
+  quotaUsedCredits?: number;
+  missingStoredLogins?: string[];
+
   usageItems: BillingUsageItem[];
 }
 
@@ -77,7 +85,7 @@ export interface BillingCreditsResponse {
 export { buildBillingApiUrl } from '../utils/billing-url';
 
 export default defineEventHandler(async (event): Promise<BillingCreditsResponse> => {
-  const logger = console;
+  const logger = createLogger('billing-credits', event.context);
   const query = getQuery(event);
   const options = Options.fromQuery(query);
   const config = useRuntimeConfig(event);
@@ -93,6 +101,25 @@ export default defineEventHandler(async (event): Promise<BillingCreditsResponse>
   if (options.isDataMocked) {
     return mockBilling as BillingCreditsResponse;
   }
+
+  const auditViewed = async (result: BillingCreditsResponse): Promise<BillingCreditsResponse> => {
+    await emitAuditEvent('billing.viewed', {
+      action: 'view',
+      outcome: 'allow',
+      target: options.githubOrg || options.githubEnt || 'unknown',
+      detail: {
+        scope: options.scope,
+        year: query.year,
+        month: query.month,
+        day: query.day,
+        model: query.model,
+        product: query.product,
+        costCenterId: query.cost_center_id,
+        user: query.user,
+      },
+    }, event);
+    return result;
+  };
 
   // ── DB-first read path (Phase B) ───────────────────────────────────────────
   // If the CSV ingest has materialized a job whose [start_date, end_date]
@@ -129,13 +156,13 @@ export default defineEventHandler(async (event): Promise<BillingCreditsResponse>
           setResponseHeader(event, 'X-Data-Source-Synced-At', decision.lastIngestAt);
         }
         setResponseHeader(event, 'X-Data-Source-Reason', decision.reason);
-        return await aggregateForBilling(dbEnterprise, window, {
+        return auditViewed(await aggregateForBilling(dbEnterprise, window, {
           user: query.user ? String(query.user) : undefined,
           model: query.model ? String(query.model) : undefined,
           // product → SKU is non-trivial (multiple SKUs per product); we only
           // filter on it when the caller specifically asks for a known SKU.
           sku: query.sku ? String(query.sku) : undefined,
-        });
+        }));
       }
       // decision.source === 'live' falls through to the live fetch below.
       // Record why so curl users can see in the response headers.
@@ -236,7 +263,7 @@ export default defineEventHandler(async (event): Promise<BillingCreditsResponse>
     ? `${apiUrl}?${new URLSearchParams(forwardParams).toString()}`
     : apiUrl;
 
-  logger.info(`Fetching billing credits from ${apiUrl}${billingEnterprise ? ' (NUXT_BILLING_ENTERPRISE override)' : ''}`);
+  logger.info(`Fetching billing credits${billingEnterprise ? ' (NUXT_BILLING_ENTERPRISE override)' : ''}`);
 
   try {
     // Build headers explicitly — the billing API requires X-GitHub-Api-Version
@@ -252,7 +279,7 @@ export default defineEventHandler(async (event): Promise<BillingCreditsResponse>
     const response = await $fetch<BillingCreditsResponse>(urlWithParams, {
       headers: ghHeaders,
     });
-    return response;
+    return auditViewed(response);
   } catch (error: unknown) {
     logger.error('Error fetching billing credits:', error);
     const err = (typeof error === 'object' && error) ? error as {

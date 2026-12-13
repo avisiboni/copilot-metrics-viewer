@@ -6,7 +6,7 @@
 # build with 'docker build -t copilot-metrics .' for production
 ARG mode=prod
 
-FROM node:24-alpine3.23 AS build-stage
+FROM node:26-alpine3.23 AS build-stage
 
 USER node
 WORKDIR /app
@@ -23,7 +23,7 @@ ARG SKIP_DOCS_EMBED=0
 RUN if [ "$SKIP_DOCS_EMBED" = "1" ]; then npx nuxt build; else NODE_OPTIONS=--max-old-space-size=8192 npm run build; fi
 
 # Stage 2: Prepare the Node.js API
-FROM node:24-alpine3.23 AS base-prod
+FROM node:26-alpine3.23 AS base-prod
 
 WORKDIR /app
 COPY --chown=1000:1000 --from=build-stage /app/.output /app
@@ -59,7 +59,7 @@ USER node
 ENTRYPOINT [ "/entrypoint.sh" ]
 
 #----------------------------------- PW layer - not used in production
-FROM mcr.microsoft.com/playwright:v1.60.0-noble AS base-playwright
+FROM mcr.microsoft.com/playwright:v1.65.1-noble AS base-playwright
 
 WORKDIR /pw
 

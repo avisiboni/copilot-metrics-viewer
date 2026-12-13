@@ -272,20 +272,24 @@ export function buildUsageCoachingHints(input: UsageCoachingHintInput): UsageCoa
   // omitted — Menora source code is not hosted on GitHub.
   if (active && clientRequests >= 20 && clients.length > 0) {
     const top = clients[0]
-    const share =
-      interactions > 0
-        ? Math.min(100, Math.round((clientRequests / Math.max(interactions, clientRequests)) * 100))
-        : 100
-    if (share >= 25 || clientRequests >= 40) {
-      hints.push({
-        id: 'client_heavy',
-        priority: 'low',
-        params: {
-          clients: clients.map((c) => c.client).join(', '),
-          requests: clientRequests,
-          topClient: top.client
-        }
-      })
+    if (!top) {
+      // no-op — clients.length > 0 but empty after filter
+    } else {
+      const share =
+        interactions > 0
+          ? Math.min(100, Math.round((clientRequests / Math.max(interactions, clientRequests)) * 100))
+          : 100
+      if (share >= 25 || clientRequests >= 40) {
+        hints.push({
+          id: 'client_heavy',
+          priority: 'low',
+          params: {
+            clients: clients.map((c) => c.client).join(', '),
+            requests: clientRequests,
+            topClient: top.client
+          }
+        })
+      }
     }
   }
 

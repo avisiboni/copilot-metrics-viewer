@@ -6,8 +6,9 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
+import type { H3Event } from 'h3';
 import type { UserReport, UserTotals, UserDayRecord } from '../server/services/github-copilot-usage-api';
-import { aggregateUserDayRecords } from '../server/services/github-copilot-usage-api';
+import { aggregateUserDayRecords, fetchRawUserDayRecords as _fetchRawUserDayRecords } from '../server/services/github-copilot-usage-api';
 import { mockRequestUserDownloadLinks } from '../server/services/github-copilot-usage-api-mock';
 
 // ── Mock storage + API for sync service tests ─────────────────────────────────
@@ -88,11 +89,6 @@ vi.mock('../server/services/github-copilot-usage-api', async (importOriginal) =>
     })),
   };
 });
-
-const TEST_HEADERS = {
-  'Authorization': 'Bearer test-token',
-  'Accept': 'application/vnd.github+json',
-};
 
 // ── aggregateUserDayRecords ───────────────────────────────────────────────────
 
@@ -433,29 +429,31 @@ describe('User report payload field names match real GitHub API', () => {
 // full Nitro/H3 runtime.
 
 // Install Nitro global stubs before the handler module is loaded.
-(globalThis as any).defineEventHandler = (h: any) => h
-;(globalThis as any).createError = ({ statusCode, statusMessage }: { statusCode: number; statusMessage: string }) => {
-  const err: any = new Error(statusMessage)
-  err.statusCode = statusCode
-  return err
-}
-;(globalThis as any).getQuery = (_event: any) => ({ scope: 'organization', githubOrg: 'test-org' })
+const setHeader = vi.fn()
+vi.stubGlobal('setHeader', setHeader)
+vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
+vi.stubGlobal('createError', ({ statusCode, statusMessage }: { statusCode: number; statusMessage: string }) =>
+  Object.assign(new Error(statusMessage), { statusCode }))
+vi.stubGlobal('getQuery', () => ({ scope: 'organization', githubOrg: 'test-org' }))
+const testGlobals = globalThis as unknown as { getQuery: () => Record<string, string> }
 
 // Storage mock — individual functions are re-configured per test via vi.fn().
 const mockGetUserMetricsByDateRange = vi.fn()
 
 vi.mock('../server/storage/user-metrics-storage', () => ({
-  getUserMetricsByDateRange: (...args: any[]) => mockGetUserMetricsByDateRange(...args),
+  getUserMetricsByDateRange: (...args: unknown[]) => mockGetUserMetricsByDateRange(...args),
   getLatestUserMetrics: vi.fn(),
   getUserMetricsHistory: vi.fn(async () => []),
   getUserTimeSeries: vi.fn(async () => []),
 }))
 
+
+
 /** Build a minimal H3-style event with/without an Authorization header. */
-function makeEvent(withAuth: boolean): any {
+function makeEvent(withAuth: boolean): H3Event {
   const headers = new Headers()
   if (withAuth) headers.set('Authorization', 'Bearer test-token')
-  return { context: { headers }, node: { req: { url: '/api/user-metrics' } } }
+  return { context: { headers }, node: { req: { url: '/api/user-metrics' } } } as unknown as H3Event
 }
 
 describe.skip('/api/user-metrics handler – historical mode fallback', () => {
@@ -487,7 +485,7 @@ describe.skip('/api/user-metrics handler – historical mode fallback', () => {
     const result = await handler(makeEvent(false))
 
     expect(result).toEqual(stored.userTotals)
-    expect(mockGetUserMetricsByDateRange).toHaveBeenCalledWith('organization', 'test-org', undefined, undefined)
+    expect(mockGetUserMetricsByDateRange).toHaveBeenCalledWith('organization', 'test-org', undefined, undefined, { limit: 500, offset: 0 })
   })
 
   it('passes since/until params to storage when date range is specified', async () => {
@@ -498,8 +496,8 @@ describe.skip('/api/user-metrics handler – historical mode fallback', () => {
     }
     mockGetUserMetricsByDateRange.mockResolvedValue(stored)
 
-    const ORIGINAL_GET_QUERY = (globalThis as any).getQuery
-    ;(globalThis as any).getQuery = () => ({
+    const ORIGINAL_GET_QUERY = testGlobals.getQuery
+    ;testGlobals.getQuery = () => ({
       scope: 'organization',
       githubOrg: 'test-org',
       since: '2026-06-01',
@@ -511,9 +509,9 @@ describe.skip('/api/user-metrics handler – historical mode fallback', () => {
       const result = await handler(makeEvent(false))
 
       expect(result).toEqual(stored.userTotals)
-      expect(mockGetUserMetricsByDateRange).toHaveBeenCalledWith('organization', 'test-org', '2026-06-01', '2026-06-12')
+      expect(mockGetUserMetricsByDateRange).toHaveBeenCalledWith('organization', 'test-org', '2026-06-01', '2026-06-12', { limit: 500, offset: 0 })
     } finally {
-      ;(globalThis as any).getQuery = ORIGINAL_GET_QUERY
+      ;testGlobals.getQuery = ORIGINAL_GET_QUERY
     }
   })
 
@@ -594,13 +592,13 @@ describe('/api/user-metrics-history handler – storage failure returns empty ar
 const mockFetchAllTeamMembers = vi.fn()
 
 vi.mock('../server/api/seats', () => ({
-  fetchAllTeamMembers: (...args: any[]) => mockFetchAllTeamMembers(...args),
+  fetchAllTeamMembers: (...args: unknown[]) => mockFetchAllTeamMembers(...args),
 }))
 
 describe.skip('/api/user-metrics handler – team filtering', () => {
   const ORIGINAL_HISTORICAL = process.env.ENABLE_HISTORICAL_MODE
   const ORIGINAL_MOCKED = process.env.NUXT_PUBLIC_IS_DATA_MOCKED
-  const ORIGINAL_GET_QUERY = (globalThis as any).getQuery
+  const ORIGINAL_GET_QUERY = testGlobals.getQuery
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -616,12 +614,12 @@ describe.skip('/api/user-metrics handler – team filtering', () => {
     else process.env.ENABLE_HISTORICAL_MODE = ORIGINAL_HISTORICAL
     if (ORIGINAL_MOCKED === undefined) delete process.env.NUXT_PUBLIC_IS_DATA_MOCKED
     else process.env.NUXT_PUBLIC_IS_DATA_MOCKED = ORIGINAL_MOCKED
-    ;(globalThis as any).getQuery = ORIGINAL_GET_QUERY
+    ;testGlobals.getQuery = ORIGINAL_GET_QUERY
   })
 
   it('filters user totals by team members in historical mode', async () => {
     // Override getQuery to return team scope
-    ;(globalThis as any).getQuery = () => ({
+    ;testGlobals.getQuery = () => ({
       scope: 'organization',
       githubOrg: 'test-org',
       githubTeam: 'the-a-team',
@@ -643,12 +641,12 @@ describe.skip('/api/user-metrics handler – team filtering', () => {
 
     expect(Array.isArray(result)).toBe(true)
     expect(result).toHaveLength(1)
-    expect((result as any[])[0].login).toBe('octocat')
+    expect(result[0].login).toBe('octocat')
   })
 
   it('returns all users for org scope (no team filtering)', async () => {
     // Override getQuery to return org scope
-    ;(globalThis as any).getQuery = () => ({
+    ;testGlobals.getQuery = () => ({
       scope: 'organization',
       githubOrg: 'test-org',
     })
@@ -668,8 +666,91 @@ describe.skip('/api/user-metrics handler – team filtering', () => {
     expect(mockFetchAllTeamMembers).not.toHaveBeenCalled()
   })
 
+  it('caps unpaginated org responses at the server default page size', async () => {
+    ;testGlobals.getQuery = () => ({
+      scope: 'organization',
+      githubOrg: 'test-org',
+    })
+
+    const manyUsers = Array.from({ length: 501 }, (_, i) => ({
+      ...SAMPLE_USER_REPORT.user_totals[0],
+      login: `user-${String(i + 1).padStart(3, '0')}`,
+      user_id: i + 1,
+    }))
+    mockGetUserMetricsByDateRange.mockResolvedValue({
+      reportStartDay: '2026-03-05',
+      reportEndDay: '2026-04-01',
+      userTotals: manyUsers,
+    })
+
+    const { default: handler } = await import('../server/api/user-metrics')
+    const result = await handler(makeEvent(false))
+
+    expect(Array.isArray(result)).toBe(true)
+    expect(result).toHaveLength(500)
+    expect(result[0].login).toBe('user-001')
+    expect(result[499].login).toBe('user-500')
+  })
+
+  it('returns the requested user metrics page when page and pageSize are provided', async () => {
+    ;testGlobals.getQuery = () => ({
+      scope: 'organization',
+      githubOrg: 'test-org',
+      page: '2',
+      pageSize: '2',
+    })
+
+    const users = Array.from({ length: 5 }, (_, i) => ({
+      ...SAMPLE_USER_REPORT.user_totals[0],
+      login: `user-${i + 1}`,
+      user_id: i + 1,
+    }))
+    mockGetUserMetricsByDateRange.mockResolvedValue({
+      reportStartDay: '2026-03-05',
+      reportEndDay: '2026-04-01',
+      userTotals: users,
+    })
+
+    const { default: handler } = await import('../server/api/user-metrics')
+    const result = await handler(makeEvent(false))
+
+    expect(Array.isArray(result)).toBe(true)
+    expect(result.map(u => u.login)).toEqual(['user-3', 'user-4'])
+  })
+
+  it('serves one SQL page but reports scope-wide summary and paging headers from all batches', async () => {
+    ;testGlobals.getQuery = () => ({ scope: 'organization', githubOrg: 'test-org', page: '2', pageSize: '2' })
+    const user = (i: number, activeDays: number) => ({
+      ...SAMPLE_USER_REPORT.user_totals[0],
+      login: `user-${i}`, user_id: i,
+      total_active_days: activeDays,
+      code_generation_activity_count: 10,
+      code_acceptance_activity_count: 4,
+    })
+    // 1,200 users in scope: the 2-row request page, then 500/500/200 summary batches.
+    mockGetUserMetricsByDateRange.mockImplementation(async (_s: string, _i: string, _a: unknown, _b: unknown, page: { limit: number; offset: number }) => {
+      const size = page.limit === 2 ? 2 : Math.min(page.limit, 1200 - page.offset)
+      return {
+        reportStartDay: '2026-03-05', reportEndDay: '2026-04-01',
+        userTotals: Array.from({ length: size }, (_, k) => user(page.offset + k, (page.offset + k) % 2 ? 10 : 1)),
+        totalUsers: 1200,
+      }
+    })
+    setHeader.mockClear()
+
+    const { default: handler } = await import('../server/api/user-metrics')
+    const result = await handler(makeEvent(false))
+
+    expect(result.map(u => u.login)).toEqual(['user-2', 'user-3'])
+    const headers = Object.fromEntries(setHeader.mock.calls.map(c => [c[1], c[2]]))
+    expect(headers['X-User-Metrics-Total-Count']).toBe('1200')
+    expect(headers['X-User-Metrics-Total-Pages']).toBe('600')
+    const summary = JSON.parse(headers['x-copilot-user-summary'])
+    expect(summary).toEqual({ total_users: 1200, active_users: 600, generated: 12000, accepted: 4800 })
+  })
+
   it('throws 503 for team scope without auth in historical mode', async () => {
-    ;(globalThis as any).getQuery = () => ({
+    ;testGlobals.getQuery = () => ({
       scope: 'organization',
       githubOrg: 'test-org',
       githubTeam: 'the-a-team',
@@ -680,7 +761,7 @@ describe.skip('/api/user-metrics handler – team filtering', () => {
   })
 
   it('returns empty array when team has no members', async () => {
-    ;(globalThis as any).getQuery = () => ({
+    ;testGlobals.getQuery = () => ({
       scope: 'organization',
       githubOrg: 'test-org',
       githubTeam: 'empty-team',
@@ -702,7 +783,7 @@ describe.skip('/api/user-metrics handler – team filtering', () => {
   })
 
   it('filters by user_id when login case differs', async () => {
-    ;(globalThis as any).getQuery = () => ({
+    ;testGlobals.getQuery = () => ({
       scope: 'organization',
       githubOrg: 'test-org',
       githubTeam: 'case-team',
@@ -722,12 +803,12 @@ describe.skip('/api/user-metrics handler – team filtering', () => {
 
     expect(Array.isArray(result)).toBe(true)
     expect(result).toHaveLength(1)
-    expect((result as any[])[0].login).toBe('octokitten')
+    expect(result[0].login).toBe('octokitten')
   })
 
   it('adds zero-filled stubs for team members with no usage data', async () => {
     // Team has two members: octocat (active in storage) and inactiveuser (not in storage)
-    ;(globalThis as any).getQuery = () => ({
+    ;testGlobals.getQuery = () => ({
       scope: 'organization',
       githubOrg: 'test-org',
       githubTeam: 'mixed-team',
@@ -745,7 +826,7 @@ describe.skip('/api/user-metrics handler – team filtering', () => {
     ])
 
     const { default: handler } = await import('../server/api/user-metrics')
-    const result = (await handler(makeEvent(true))) as any[]
+    const result = (await handler(makeEvent(true)))
 
     expect(Array.isArray(result)).toBe(true)
     expect(result).toHaveLength(2)
@@ -763,3 +844,5 @@ describe.skip('/api/user-metrics handler – team filtering', () => {
     expect(inactive.code_acceptance_activity_count).toBe(0)
   })
 })
+
+

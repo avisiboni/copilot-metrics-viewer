@@ -1,3 +1,5 @@
+import { createLogger } from '../utils/logger';
+
 /**
  * GET /api/billing-credits-by-user — admin only
  *
@@ -16,9 +18,9 @@
  *   - max 50 logins per request (HTTP query length + rate-limit safety)
  *   - 8 concurrent fan-out fetches inside one request
  *
- * Mock mode: returns the same billing-credits.json fixture as
- * /api/billing-credits — the mock already has user-tagged items, so the
- * frontend can render the per-user table without round-tripping logins.
+ * Mock mode: uses a separate synthetic attribution demo fixture,
+ * not the live-shaped aggregate baseline. Its per-user attribution has not
+ * been verified against a real billing export.
  *
  * Auth: same admin gate as /api/billing-credits.
  *
@@ -28,6 +30,7 @@
 
 import { Options } from '@/model/Options';
 import { requireUsageAdmin } from '../utils/usage-admin';
+import { emitAuditEvent } from '../utils/audit';
 import { buildBillingApiUrl } from '../utils/billing-url';
 import type { BillingCreditsResponse, BillingUsageItem } from './billing-credits.get';
 import {
@@ -35,14 +38,19 @@ import {
   resolveWindow,
   aggregateForBillingByUser,
 } from '../services/billing-credit-reader';
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-import mockBilling from '../../public/mock-data/billing-credits.json';
+import {
+  billingUsernamesForMetricsLogins,
+  parseBillingUserAliases,
+  type BillingUserAliases,
+} from '../../shared/utils/billing-user-identity';
+
+import mockBilling from '../../public/mock-data/billing-credits-synthetic-attribution-demo.json';
 
 const CONCURRENCY = 8;
 const MAX_LOGINS_PER_CALL = 50;
 
 export default defineEventHandler(async (event): Promise<BillingCreditsResponse> => {
-  const logger = console;
+  const logger = createLogger('billing-credits-by-user', event.context);
   const query = getQuery(event);
   const options = Options.fromQuery(query);
   const config = useRuntimeConfig(event);
@@ -78,6 +86,36 @@ export default defineEventHandler(async (event): Promise<BillingCreditsResponse>
     });
   }
 
+  let aliases: BillingUserAliases;
+  try {
+    aliases = parseBillingUserAliases(process.env.NUXT_BILLING_USER_ALIASES);
+  } catch {
+    throw createError({
+      statusCode: 503,
+      statusMessage: 'Invalid NUXT_BILLING_USER_ALIASES configuration. Ask the deployment administrator to correct the billing identity mapping.',
+    });
+  }
+
+  const auditViewed = async (result: BillingCreditsResponse): Promise<BillingCreditsResponse> => {
+    await emitAuditEvent('billing.per_user.viewed', {
+      action: 'view',
+      outcome: 'allow',
+      target: options.githubOrg || options.githubEnt || 'unknown',
+      detail: {
+        scope: options.scope,
+        requestedLogins,
+        requestedCount: requestedLogins.length,
+        year: query.year,
+        month: query.month,
+        day: query.day,
+        model: query.model,
+        product: query.product,
+        costCenterId: query.cost_center_id,
+      },
+    }, event);
+    return result;
+  };
+
   // ── DB-first read path (Phase B) ───────────────────────────────────────────
   // Same coverage check as /api/billing-credits: if a completed CSV ingest
   // job covers the requested window, serve the per-user aggregate from
@@ -106,10 +144,13 @@ export default defineEventHandler(async (event): Promise<BillingCreditsResponse>
           setResponseHeader(event, 'X-Data-Source-Synced-At', decision.lastIngestAt);
         }
         setResponseHeader(event, 'X-Data-Source-Reason', decision.reason);
-        return await aggregateForBillingByUser(dbEnterprise, window, requestedLogins, {
+        const result = await aggregateForBillingByUser(dbEnterprise, window, requestedLogins, {
           model: query.model ? String(query.model) : undefined,
           sku: query.sku ? String(query.sku) : undefined,
         });
+        const storedLogins = new Set(result.usageItems.map(item => item.user?.toLowerCase()));
+        return auditViewed({ ...result, missingStoredLogins: requestedLogins.filter(login => !storedLogins.has(login.toLowerCase())) });
+
       }
       setResponseHeader(event, 'X-Data-Source', 'live');
       setResponseHeader(event, 'X-Data-Source-Reason', decision.reason);
@@ -194,8 +235,8 @@ export default defineEventHandler(async (event): Promise<BillingCreditsResponse>
   let entSlug: string | undefined;
   let failures = 0;
 
-  async function fetchOne(login: string): Promise<void> {
-    const params = new URLSearchParams({ ...forwardParams, user: login });
+  async function fetchOne(metricsLogin: string, billingUsername: string): Promise<void> {
+    const params = new URLSearchParams({ ...forwardParams, user: billingUsername });
     const url = `${apiUrl}?${params.toString()}`;
     try {
       const resp = await $fetch<BillingCreditsResponse>(url, { headers: billingHeaders });
@@ -203,43 +244,49 @@ export default defineEventHandler(async (event): Promise<BillingCreditsResponse>
       orgSlug = resp.organization || orgSlug;
       entSlug = resp.enterprise || entSlug;
       for (const it of resp.usageItems ?? []) {
-        tagged.push({ ...it, user: login });
+        tagged.push({ ...it, user: metricsLogin });
       }
     } catch (err) {
       failures++;
-      logger.warn(`billing-credits-by-user: ${login} fan-out failed`, err);
+      logger.warn('User billing credits fan-out failed', err);
     }
   }
+
+  const fetchTargets = billingUsernamesForMetricsLogins(requestedLogins, aliases).map(billingUsername => ({
+    login: Object.hasOwn(aliases, billingUsername) ? aliases[billingUsername]! : billingUsername,
+    billingUsername,
+  }));
 
   let cursor = 0;
   async function worker(): Promise<void> {
-    while (cursor < requestedLogins.length) {
+    while (cursor < fetchTargets.length) {
       const i = cursor++;
-      const login = requestedLogins[i];
-      if (login) await fetchOne(login);
+      const target = fetchTargets[i];
+      if (target) await fetchOne(target.login, target.billingUsername);
     }
   }
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, requestedLogins.length) }, () => worker()));
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, fetchTargets.length) }, () => worker()));
 
-  if (failures > 0 && tagged.length === 0) {
+  if (failures > 0) {
     throw createError({
       statusCode: 502,
-      statusMessage: `All ${failures} per-user billing fan-out requests failed. Check the billing PAT scopes and SSO authorization.`,
+      statusMessage: 'Per-user billing is incomplete because an upstream request failed. Retry or ask the administrator to check the billing credential.',
     });
   }
 
-  return {
+  return auditViewed({
     timePeriod,
     organization: orgSlug,
     enterprise: entSlug,
+    identityReconciliation: 'unknown',
     usageItems: tagged,
-  } as BillingCreditsResponse;
+  } as BillingCreditsResponse);
 });
 
 function parseLogins(raw: unknown): string[] {
   if (!raw) return [];
   const str = Array.isArray(raw) ? raw.join(',') : String(raw);
   return Array.from(new Set(
-    str.split(',').map(s => s.trim()).filter(Boolean)
+    str.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
   ));
 }

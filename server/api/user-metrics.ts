@@ -1,4 +1,6 @@
 import type { H3Event, EventHandlerRequest } from 'h3';
+import { emitAuditEvent } from '../utils/audit';
+import { createLogger } from '../utils/logger';
 import { Options } from '@/model/Options';
 import type { UserUsageRecord } from '../../shared/types/copilot-usage';
 import { fetchUsersForDateRange } from '../../shared/utils/fetch-users-date-range';
@@ -194,8 +196,8 @@ async function loadAdoptionPhases(
   }
 }
 
-export default defineEventHandler(async (event: H3Event<EventHandlerRequest>) => {
-  const logger = console;
+async function handleUserMetrics(event: H3Event<EventHandlerRequest>) {
+  const logger = createLogger('user-metrics', event.context);
   const config = useRuntimeConfig(event);
   const query = getQuery(event);
 
@@ -204,6 +206,16 @@ export default defineEventHandler(async (event: H3Event<EventHandlerRequest>) =>
   const scope = config.public.scope;
   const day = typeof query.day === 'string' ? query.day : undefined;
   const billingWindow = billingWindowFromQuery(query as Record<string, unknown>);
+
+  const auditDetails = {
+    target: (org || ent || 'unknown') as string,
+    detail: { scope },
+  };
+  const auditViewed = async <T>(result: T | Promise<T>): Promise<T> => {
+    const data = await result;
+    await emitAuditEvent('user_metrics.viewed', { action: 'view', outcome: 'allow', ...auditDetails }, event);
+    return data;
+  };
 
   if (scope?.includes('team')) {
     return new Response('Team scope is not supported for user metrics.', { status: 422 });
@@ -271,13 +283,13 @@ export default defineEventHandler(async (event: H3Event<EventHandlerRequest>) =>
       const adoptionByPhase = await loadAdoptionPhases(options, event.context.headers, logger, users);
       users = await restrictUserRowsToSelf(event, users, { isMocked: options.isDataMocked });
 
-      return {
+      return auditViewed({
         reportDay: day,
         users,
         adoptionByPhase,
         premiumCredits,
         aiCredits
-      } satisfies UserMetricsApiResponse;
+      } satisfies UserMetricsApiResponse);
     }
 
     const { users: rangeUsers, reportStartDay, reportEndDay } = await fetchUsersForDateRange(
@@ -319,14 +331,14 @@ export default defineEventHandler(async (event: H3Event<EventHandlerRequest>) =>
     const adoptionByPhase = await loadAdoptionPhases(options, event.context.headers, logger, users);
     users = await restrictUserRowsToSelf(event, users, { isMocked: options.isDataMocked });
 
-    return {
+    return auditViewed({
       reportStartDay,
       reportEndDay,
       users,
       adoptionByPhase,
       premiumCredits,
       aiCredits
-    } satisfies UserMetricsApiResponse;
+    } satisfies UserMetricsApiResponse);
   } catch (error: unknown) {
     logger.error('Error fetching user metrics data:', error);
     const statusCode =
@@ -335,5 +347,23 @@ export default defineEventHandler(async (event: H3Event<EventHandlerRequest>) =>
         : 500;
     const message = error instanceof Error ? error.message : String(error);
     return new Response('Error fetching user metrics data: ' + message, { status: statusCode });
+  }
+}
+
+export default defineEventHandler(async (event) => {
+  try {
+    return await handleUserMetrics(event);
+  } catch (error) {
+    const status = (error as { statusCode?: number })?.statusCode;
+    if (status === 401 || status === 403) {
+      const options = Options.fromQuery(getQuery(event));
+      await emitAuditEvent('user_metrics.denied', {
+        action: 'view',
+        outcome: 'deny',
+        target: options.githubOrg || options.githubEnt || 'unknown',
+        detail: { scope: options.scope, team: options.githubTeam },
+      }, event);
+    }
+    throw error;
   }
 });

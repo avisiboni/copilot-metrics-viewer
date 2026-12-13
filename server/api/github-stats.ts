@@ -1,6 +1,7 @@
+import { createLogger } from '../utils/logger';
 import type { CopilotMetrics } from "@/model/Copilot_Metrics";
 import type { ReportDayTotals } from '../services/github-copilot-usage-api';
-import { getMetricsDataV2 } from '../../shared/utils/metrics-util-v2';
+import { getMetricsDataV2 } from '../utils/metrics-util-v2';
 
 interface ModelFeatureRow {
   model: string;
@@ -10,6 +11,17 @@ interface ModelFeatureRow {
   codeAcceptances: number;
   locAdded: number;
   locDeleted: number;
+}
+
+interface ModelRow {
+  name: string;
+  model_type: string;
+  total_engaged_users: number;
+}
+
+interface ChartData {
+  labels: string[];
+  datasets: { label: string; data: number[]; borderColor: string | string[]; backgroundColor: string | string[]; tension?: number; borderWidth?: number }[];
 }
 
 interface GitHubStats {
@@ -22,12 +34,12 @@ interface GitHubStats {
   totalIdeChatModels: number;
   totalDotcomChatModels: number;
   totalDotcomPRModels: number;
-  ideCodeCompletionModels: any[];
-  ideChatModels: any[];
-  dotcomChatModels: any[];
-  dotcomPRModels: any[];
-  agentModeChartData: any;
-  modelUsageChartData: any;
+  ideCodeCompletionModels: (ModelRow & { editor: string })[];
+  ideChatModels: (ModelRow & { editor: string; total_chats: number; total_chat_insertion_events: number; total_chat_copy_events: number })[];
+  dotcomChatModels: (ModelRow & { total_chats: number })[];
+  dotcomPRModels: (ModelRow & { repository: string; total_pr_summaries_created: number })[];
+  agentModeChartData: ChartData;
+  modelUsageChartData: ChartData;
   // New API report data stats
   hasReportData: boolean;
   allModels: string[];
@@ -45,7 +57,7 @@ export default defineEventHandler(async (event) => {
     const stats = calculateGitHubStats(metricsData, reportData || []);
     return stats;
   } catch (error) {
-    const logger = console;
+    const logger = createLogger('github-stats', event.context);
     logger.error('Error in github-stats endpoint:', error);
     throw createError({ statusCode: 500, statusMessage: 'Error fetching metrics data: ' + (error instanceof Error ? error.message : String(error)) });
   }
@@ -82,10 +94,10 @@ function calculateGitHubStats(metrics: CopilotMetrics[], reportData: ReportDayTo
     dotcomPR: new Set<string>()
   };
   const modelMaps = {
-    ideCodeCompletion: new Map(),
-    ideChat: new Map(),
-    dotcomChat: new Map(),
-    dotcomPR: new Map()
+    ideCodeCompletion: new Map<string, GitHubStats['ideCodeCompletionModels'][number]>(),
+    ideChat: new Map<string, GitHubStats['ideChatModels'][number]>(),
+    dotcomChat: new Map<string, GitHubStats['dotcomChatModels'][number]>(),
+    dotcomPR: new Map<string, GitHubStats['dotcomPRModels'][number]>()
   };
 
   for (const metric of metrics) {
@@ -100,7 +112,7 @@ function calculateGitHubStats(metrics: CopilotMetrics[], reportData: ReportDayTo
             total_engaged_users: 0
           });
         }
-        modelMaps.ideCodeCompletion.get(key).total_engaged_users += model.total_engaged_users;
+        modelMaps.ideCodeCompletion.get(key)!.total_engaged_users += model.total_engaged_users;
       });
     });
 
@@ -116,7 +128,7 @@ function calculateGitHubStats(metrics: CopilotMetrics[], reportData: ReportDayTo
             total_chat_insertion_events: 0, total_chat_copy_events: 0
           });
         }
-        const entry = modelMaps.ideChat.get(key);
+        const entry = modelMaps.ideChat.get(key)!;
         entry.total_engaged_users += model.total_engaged_users;
         entry.total_chats += model.total_chats;
         entry.total_chat_insertion_events += model.total_chat_insertion_events;
@@ -132,7 +144,7 @@ function calculateGitHubStats(metrics: CopilotMetrics[], reportData: ReportDayTo
           total_engaged_users: 0, total_chats: 0
         });
       }
-      const entry = modelMaps.dotcomChat.get(model.name);
+      const entry = modelMaps.dotcomChat.get(model.name)!;
       entry.total_engaged_users += model.total_engaged_users;
       entry.total_chats += model.total_chats;
     });
@@ -148,7 +160,7 @@ function calculateGitHubStats(metrics: CopilotMetrics[], reportData: ReportDayTo
             total_engaged_users: 0, total_pr_summaries_created: 0
           });
         }
-        const entry = modelMaps.dotcomPR.get(key);
+        const entry = modelMaps.dotcomPR.get(key)!;
         entry.total_engaged_users += model.total_engaged_users;
         entry.total_pr_summaries_created += model.total_pr_summaries_created;
       });

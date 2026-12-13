@@ -112,7 +112,7 @@ export default defineComponent({
       const results = validator.checkAllMetrics();
       //console.log(results);
       // check if all the metrics are valid
-      const allValid = Object.values(results).every((result: any) => result.length === 0);
+      const allValid = Object.values(results).every(result => result.length === 0);
 
       if (allValid) {
         this.message = (this.t as (k: string) => string)('api.allValid');

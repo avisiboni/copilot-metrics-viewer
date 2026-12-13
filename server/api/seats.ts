@@ -1,3 +1,5 @@
+import { emitAuditEvent } from '../utils/audit';
+import { createLogger } from '../utils/logger';
 import { Seat } from "@/model/Seat";
 import { readFileSync } from 'fs';
 import { Options } from '@/model/Options';
@@ -16,6 +18,8 @@ import { isUsageAdminForEvent } from '../utils/usage-admin';
 import { requireTeamMembershipOrAdmin } from '../utils/team-membership';
 import { deduplicateSeats, paginateSeats, normalizeTeamMember } from '../utils/seats-dedup';
 import type { H3Event, EventHandlerRequest } from 'h3';
+import { summarizeSeats } from '../utils/anonymous-kpis';
+import { parseSeatsSummary, type SeatsSummary } from '#shared/utils/anonymous-kpis';
 
 /** UI page size cap — GitHub API max is 100, so 300 = 3 GitHub calls per page. */
 const UI_MAX_PER_PAGE = 300;
@@ -32,6 +36,8 @@ export interface SeatsApiResponse {
   page: number;
   per_page: number;
   total_pages: number;
+  /** Scope-wide KPIs, separate from the permitted detail pagination count. */
+  summary?: SeatsSummary;
 }
 
 // Minimal shape of a GitHub team member object we care about
@@ -163,8 +169,9 @@ async function restrictSeatsAndPaginate(
   perPage: number,
   opts: { isMocked?: boolean } = {}
 ): Promise<SeatsApiResponse> {
+  const summary = summarizeSeats(allSeats);
   const restricted = await restrictUserRowsToSelf(event, allSeats, opts);
-  return paginateSeats(restricted, page, perPage);
+  return { ...paginateSeats(restricted, page, perPage), summary };
 }
 
 async function enrichSeatsWithEmails(
@@ -201,11 +208,21 @@ async function respondWithSeats(
   return paginateSeats(restricted, page, perPage);
 }
 
-export default defineEventHandler(async (event) => {
+async function handleSeats(event: H3Event) {
 
-  const logger = console;
+  const logger = createLogger('seats', event.context);
   const query = getQuery(event);
   const options = Options.fromQuery(query);
+
+  const auditDetails = {
+    target: options.githubOrg || options.githubEnt || 'unknown',
+    detail: { scope: options.scope, team: options.githubTeam },
+  };
+  const auditViewed = async <T>(result: T | Promise<T>): Promise<T> => {
+    const data = await result;
+    await emitAuditEvent('seats.viewed', { action: 'view', outcome: 'allow', ...auditDetails }, event);
+    return data;
+  };
 
   // GDPR / issue #398 — non-admins may only query teams they belong to.
   // No-op for admins, PAT-mode operators, and queries without ?githubTeam.
@@ -238,7 +255,7 @@ export default defineEventHandler(async (event) => {
       seatsData = filterSeatsByTeamMembers(seatsData, mockMembers);
     }
     logger.info('Using mocked data');
-    return respondWithSeats(event, seatsData, uiPage, uiPerPage, options, event.context.headers, logger, { isMocked: true });
+    return auditViewed(respondWithSeats(event, seatsData, uiPage, uiPerPage, options, event.context.headers, logger, { isMocked: true }));
   }
 
   if (!event.context.headers?.has('Authorization')) {
@@ -257,7 +274,7 @@ export default defineEventHandler(async (event) => {
       const identifier = options.githubOrg  || options.githubEnt || '';
       const stored = identifier ? await getLatestSeats(scope, identifier) : null;
       const seats  = stored ? deduplicateSeats(stored) : [];
-      return restrictSeatsAndPaginate(event, seats, uiPage, uiPerPage);
+      return auditViewed(restrictSeatsAndPaginate(event, seats, uiPage, uiPerPage));
     }
     logger.error('No Authentication provided');
     throw createError({ statusCode: 401, statusMessage: 'No Authentication provided' });
@@ -277,7 +294,7 @@ export default defineEventHandler(async (event) => {
             const teamMembers = await fetchAllTeamMembers(options, event.context.headers);
             seats = filterSeatsByTeamMembers(seats, teamMembers);
           }
-          return respondWithSeats(event, seats, uiPage, uiPerPage, options, event.context.headers, logger);
+          return auditViewed(respondWithSeats(event, seats, uiPage, uiPerPage, options, event.context.headers, logger));
         }
         logger.info('No seats in storage yet, falling back to live API');
       } catch (error) {
@@ -336,7 +353,7 @@ export default defineEventHandler(async (event) => {
     let fetched: Seat[] = firstResponse.seats.map((item: unknown) => new Seat(item));
 
     for (let p = ghPageStart + 1; p <= safeGhPageEnd; p++) {
-      const resp = await ($fetch as any)(apiUrl, {
+      const resp = await ($fetch as typeof import('ofetch').$fetch)(apiUrl, {
         headers: event.context.headers,
         params: { per_page: GITHUB_PER_PAGE, page: p }
       }) as { seats: unknown[]; total_seats: number };
@@ -349,20 +366,24 @@ export default defineEventHandler(async (event) => {
     // Reached only for admin callers (non-admins use the fetch-all path).
     const enriched   = await enrichSeatsWithEmails(deduped, options, event.context.headers, logger);
     const pageSeats  = enriched.slice(localOffset, localOffset + uiPerPage);
-    return {
+    return auditViewed({
       seats: pageSeats,
       total_seats: totalSeats,
       page: uiPage,
       per_page: uiPerPage,
       total_pages: totalPages,
-    } satisfies SeatsApiResponse;
+      // Only a page was resolved. Do not fetch a roster to populate activity tiles.
+      summary: parseSeatsSummary({
+        assigned: totalSeats, never_used: null, inactive_7: null, inactive_30: null,
+      })!,
+    } satisfies SeatsApiResponse);
   }
 
   // ── Enterprise / team scopes: fetch all pages, then paginate in memory ────
   let firstResponse: { seats: unknown[]; total_seats: number };
-  logger.info(`Fetching 1st page of seats data from ${apiUrl}`);
+  logger.info('Fetching 1st page of seats data');
   try {
-    firstResponse = await ($fetch as any)(apiUrl, {
+    firstResponse = await ($fetch as typeof import('ofetch').$fetch)(apiUrl, {
       headers: event.context.headers,
       params: { per_page: GITHUB_PER_PAGE, page: 1 }
     }) as { seats: unknown[]; total_seats: number };
@@ -377,7 +398,7 @@ export default defineEventHandler(async (event) => {
   const totalGhPages = Math.ceil(firstResponse.total_seats / GITHUB_PER_PAGE);
 
   for (let p = 2; p <= totalGhPages; p++) {
-    const resp = await ($fetch as any)(apiUrl, {
+    const resp = await ($fetch as typeof import('ofetch').$fetch)(apiUrl, {
       headers: event.context.headers,
       params: { per_page: GITHUB_PER_PAGE, page: p }
     }) as { seats: unknown[]; total_seats: number };
@@ -387,5 +408,23 @@ export default defineEventHandler(async (event) => {
   let deduplicatedSeats = deduplicateSeats(seatsData);
   deduplicatedSeats = filterSeatsByTeamMembers(deduplicatedSeats, teamMembers);
 
-  return respondWithSeats(event, deduplicatedSeats, uiPage, uiPerPage, options, event.context.headers, logger);
-})
+  return auditViewed(respondWithSeats(event, deduplicatedSeats, uiPage, uiPerPage, options, event.context.headers, logger));
+}
+
+export default defineEventHandler(async (event) => {
+  try {
+    return await handleSeats(event);
+  } catch (error) {
+    const status = (error as { statusCode?: number })?.statusCode;
+    if (status === 401 || status === 403) {
+      const options = Options.fromQuery(getQuery(event));
+      await emitAuditEvent('seats.denied', {
+        action: 'view',
+        outcome: 'deny',
+        target: options.githubOrg || options.githubEnt || 'unknown',
+        detail: { scope: options.scope, team: options.githubTeam },
+      }, event);
+    }
+    throw error;
+  }
+});

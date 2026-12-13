@@ -8,6 +8,12 @@ interface MetricsApiResponse {
     usage: CopilotMetrics[];
     reportData?: ReportDayTotals[];
     adoptionByPhase?: AiAdoptionPhaseAggregate[];
+    /**
+     * Current member count of the requested team. Only present for
+     * team-scoped requests — it is the denominator for per-person and
+     * adoption-percentage metrics in the Teams tab.
+     */
+    teamMemberCount?: number;
 }
 
 export type { MetricsApiResponse };

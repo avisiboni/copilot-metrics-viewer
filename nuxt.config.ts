@@ -10,7 +10,7 @@ export default defineNuxtConfig({
   compatibilityDate: '2024-11-01',
   // Avoid clashes when `.nuxt` was previously created as root (`sudo npm run dev`).
   buildDir: process.env.NUXT_BUILD_DIR || '.nuxt',
-  devtools: { enabled: true },
+  devtools: { enabled: process.env.NUXT_DEVTOOLS !== 'false' },
 
   future: {
     compatibilityVersion: 4
@@ -58,6 +58,7 @@ export default defineNuxtConfig({
 
   vuetify: {
     moduleOptions: {
+      prefixComposables: true,
       ssrClientHints: {
         reloadOnFirstRequest: false,
         viewportSize: true,
@@ -97,14 +98,19 @@ export default defineNuxtConfig({
   },
   runtimeConfig: {
     githubToken: '',
-    githubBillingToken: '',
-    billingEnterprise: '',
-    githubApiBaseUrl: '',
-    aiToken: '',
-    aiModel: 'gpt-4o',
-    aiMaxToolRounds: '5',
-    githubAppId: '',
-    githubAppPrivateKey: '',
+    githubBillingToken: '',     // NUXT_GITHUB_BILLING_TOKEN — dedicated classic PAT for billing endpoints (manage_billing:enterprise + SSO-authorized). Absent → Billing tab is hidden.
+    billingEnterprise: '',      // NUXT_BILLING_ENTERPRISE — enterprise slug to query for billing (overrides dashboard scope; needed when an org's billing is consolidated at an enterprise).
+    githubApiBaseUrl: '',       // NUXT_GITHUB_API_BASE_URL — override for GHE.com (e.g. https://api.SUBDOMAIN.ghe.com)
+    aiBaseUrl: 'https://api.openai.com/v1',  // NUXT_AI_BASE_URL — any OpenAI-compatible endpoint (OpenAI, Azure OpenAI /openai/v1, Ollama, LiteLLM, OpenRouter...)
+    aiApiKey: '',  // NUXT_AI_API_KEY — API key sent as a Bearer token. Server-only.
+    aiModel: 'gpt-4o',  // Model or deployment name for AI chat (NUXT_AI_MODEL)
+    aiMaxToolRounds: '5',  // Max tool-calling iterations (NUXT_AI_MAX_TOOL_ROUNDS)
+    // GitHub App credentials (alternative to PAT — works with any OAuth provider)
+    githubAppId: '',            // NUXT_GITHUB_APP_ID — numeric App ID (preferred); GitHub also accepts the Client ID (NUXT_OAUTH_GITHUB_CLIENT_ID)
+    githubAppPrivateKey: '',    // NUXT_GITHUB_APP_PRIVATE_KEY (PEM, \n-escaped)
+    logLevel: process.env.NUXT_LOG_LEVEL || 'info',
+    logFormat: process.env.NUXT_LOG_FORMAT || '',
+    logRequests: process.env.NUXT_LOG_REQUESTS || 'false',
     session: {
       maxAge: 60 * 60 * 6,
       password: '',
@@ -120,6 +126,7 @@ export default defineNuxtConfig({
     authorizedEmailDomains: '',
     // Opt-in allowlist (NUXT_USAGE_ADMINS). Empty = no row restriction.
     usageAdmins: '',
+    auditLogEnabled: process.env.NUXT_AUDIT_LOG_ENABLED || 'false',
     public: {
       isDataMocked: isEnvTruthy(process.env.NUXT_PUBLIC_IS_DATA_MOCKED),
       scope: 'organization',

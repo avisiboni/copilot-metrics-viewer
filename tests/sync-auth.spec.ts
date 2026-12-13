@@ -16,6 +16,8 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { generateKeyPairSync } from 'node:crypto';
 
+import { getSyncAuthHeaders } from '../server/utils/sync-auth';
+
 const {
   mockListAppInstallations,
   mockOfetch,
@@ -38,8 +40,6 @@ vi.mock('ofetch', () => ({
   $fetch: mockOfetch,
   ofetch: mockOfetch,
 }));
-
-import { getSyncAuthHeaders } from '../server/utils/sync-auth';
 
 // A throw-away RSA private key, generated once per test run only for exercising
 // the real JWT signing path. Not a credential for anything.
@@ -66,14 +66,14 @@ beforeEach(() => {
   vi.clearAllMocks();
   for (const v of MANAGED_VARS) {
     ORIGINAL_ENV[v] = process.env[v];
-    delete process.env[v];
+    Reflect.deleteProperty(process.env, v);
   }
 });
 
 afterEach(() => {
   for (const v of MANAGED_VARS) {
     if (ORIGINAL_ENV[v] !== undefined) process.env[v] = ORIGINAL_ENV[v];
-    else delete process.env[v];
+    else Reflect.deleteProperty(process.env, v);
   }
 });
 
@@ -123,6 +123,20 @@ describe('getSyncAuthHeaders: auth mode selection', () => {
 
     const headers = await getSyncAuthHeaders(console, 'TEST-ORG');
     expect(headers.get('authorization')).toBe('Bearer ghs_case_match');
+  });
+
+  it('ignores installation entries that do not include an account login', async () => {
+    process.env.NUXT_GITHUB_APP_ID = '12345';
+    process.env.NUXT_GITHUB_APP_PRIVATE_KEY = TEST_RSA_PRIVATE_KEY;
+
+    mockListAppInstallations.mockResolvedValue([
+      { id: 1, type: 'Organization' },
+      { id: 42, login: 'test-org', type: 'Organization' },
+    ]);
+    mockOfetch.mockResolvedValue({ token: 'ghs_app_install_token', expires_at: '2099-01-01T00:00:00Z' });
+
+    const headers = await getSyncAuthHeaders(console, 'test-org');
+    expect(headers.get('authorization')).toBe('Bearer ghs_app_install_token');
   });
 });
 

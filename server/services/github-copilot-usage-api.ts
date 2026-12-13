@@ -4,11 +4,15 @@
  * See: https://docs.github.com/en/enterprise-cloud@latest/rest/copilot/copilot-usage-metrics
  */
 
-import { isMockMode, mockRequestDownloadLinks, mockRequestUserDownloadLinks, generateMockReport } from './github-copilot-usage-api-mock';
+import { isMockMode, mockRequestDownloadLinks, mockRequestUserDownloadLinks, generateMockReport, getMockReportWindow } from './github-copilot-usage-api-mock';
+import { createLogger } from '../utils/logger'
+import { $fetch as _ofetch } from 'ofetch';
+
+const newApiLogger = createLogger('new-api')
+const userMetricsLogger = createLogger('user-metrics-api')
 
 // Import $fetch for standalone (non-Nitro) environments
 // In Nitro context, $fetch is auto-imported; this is a no-op there
-import { $fetch as _ofetch } from 'ofetch';
 const _fetch: typeof _ofetch = typeof $fetch !== 'undefined' ? ($fetch as typeof _ofetch) : _ofetch;
 
 // --- API Response Types ---
@@ -58,6 +62,21 @@ export interface ReportDayTotals {
   pull_requests?: ReportPullRequests;
   daily_active_cli_users?: number;
   totals_by_cli?: ReportCliTotals;
+  /**
+   * Rolling distinct-user windows computed for team-scoped reports by
+   * {@link ../services/user-metrics-aggregator.aggregateTeamMetrics}. GitHub's
+   * org/enterprise reports do not supply these, so they are optional and
+   * absent outside team scope.
+   *
+   * A "vscode agent" user is an approximation: the API exposes `totals_by_ide`
+   * and `totals_by_feature` separately with no IDE x feature cross-product, so
+   * it means a user with a `vscode` IDE entry who also used an agent that day.
+   */
+  weekly_active_agent_users?: number;
+  weekly_active_cli_users?: number;
+  monthly_active_cli_users?: number;
+  weekly_active_vscode_agent_users?: number;
+  monthly_active_vscode_agent_users?: number;
 }
 
 export interface ReportPullRequests {
@@ -376,7 +395,7 @@ export interface UserReport {
 
 // --- Helper: merge breakdown arrays by key ---
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+
 function mergeBreakdown<T>(
   existing: T[] | undefined,
   incoming: T[] | undefined,
@@ -664,9 +683,8 @@ export async function requestDownloadLinks(
     const response = await _fetch<DownloadLinksResponse>(url, { headers: rawHeaders });
     return response;
   } catch (error: unknown) {
-    // Log the response body for better debugging
     if (error && typeof error === 'object' && 'data' in error) {
-      console.error('[new-api] GitHub error response:', JSON.stringify((error as { data: unknown }).data));
+      newApiLogger.error('GitHub error response:', error);
     }
     throw error;
   }
@@ -706,7 +724,7 @@ export function normalizeReportResponse(response: OrgReport | ReportDayTotals): 
  */
 export async function downloadReport(
   downloadUrl: string,
-  orgIdentifier?: string
+  _orgIdentifier?: string
 ): Promise<OrgReport> {
   const response = await _fetch<OrgReport | ReportDayTotals>(downloadUrl, {
     responseType: 'json',
@@ -759,12 +777,9 @@ export async function fetchLatestReport(
   request: MetricsReportRequest,
   headers: HeadersInit
 ): Promise<OrgReport> {
-  // In mock mode, generate a report with dates anchored to today's 28-day window
-  // so that seeded DB data always aligns with the dashboard's default date picker.
+  // Simulate a completed-day report without changing live report availability.
   if (isMockMode() || request.isMocked) {
-    const toDate = (d: Date) => d.toISOString().split('T')[0]!;
-    const endDay = toDate(new Date());
-    const startDay = toDate(new Date(Date.now() - 27 * 24 * 60 * 60 * 1000));
+    const { startDay, endDay } = getMockReportWindow();
     return generateMockReport(startDay, endDay);
   }
 
@@ -901,7 +916,7 @@ export async function requestUserDownloadLinks(
     return response;
   } catch (error: unknown) {
     if (error && typeof error === 'object' && 'data' in error) {
-      console.error('[user-metrics-api] GitHub error response:', JSON.stringify((error as { data: unknown }).data));
+      userMetricsLogger.error('GitHub error response:', error);
     }
     throw error;
   }
@@ -927,7 +942,7 @@ export async function downloadUserReport(downloadUrl: string): Promise<UserRepor
         records = parsed;
       } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.user_totals)) {
         // Already in UserReport shape (mock data format)
-        console.info('[user-metrics-api] Download is pre-aggregated UserReport');
+        userMetricsLogger.info('Download is pre-aggregated UserReport');
         return parsed as UserReport;
       } else {
         records = [parsed];
@@ -942,7 +957,7 @@ export async function downloadUserReport(downloadUrl: string): Promise<UserRepor
   } else if (raw && typeof raw === 'object' && 'user_totals' in (raw as Record<string, unknown>)) {
     return raw as UserReport;
   } else {
-    console.error('[user-metrics-api] Unexpected download response type:', typeof raw);
+    userMetricsLogger.error('Unexpected download response type:', { responseType: typeof raw });
     return { report_start_day: '', report_end_day: '', user_totals: [] };
   }
 
@@ -957,7 +972,7 @@ export async function downloadUserReport(downloadUrl: string): Promise<UserRepor
     // Also surface the raw per-day per-user rows as `day_totals` so callers
     // can render a day-by-day chart without making 28 follow-up 1-day calls.
     const dayRecords = records as UserDayRecord[];
-    console.info(`[user-metrics-api] Aggregating ${dayRecords.length} daily user records`);
+    userMetricsLogger.info(`Aggregating ${dayRecords.length} daily user records`);
     const userTotals = aggregateUserDayRecords(dayRecords);
     return {
       report_start_day: first.report_start_day as string || '',
@@ -971,11 +986,11 @@ export async function downloadUserReport(downloadUrl: string): Promise<UserRepor
 
   // Pre-aggregated format (mock data / already-aggregated) — array of UserTotals
   if ('login' in first) {
-    console.info(`[user-metrics-api] Download has ${records.length} pre-aggregated user records`);
+    userMetricsLogger.info(`Download has ${records.length} pre-aggregated user records`);
     return { report_start_day: '', report_end_day: '', user_totals: records as UserTotals[] };
   }
 
-  console.warn('[user-metrics-api] Unknown record format. Keys:', Object.keys(first));
+  userMetricsLogger.warn('Unknown record format', { keyCount: Object.keys(first).length });
   return { report_start_day: '', report_end_day: '', user_totals: [] };
 }
 
@@ -1063,6 +1078,8 @@ export async function downloadUserDayRecords(downloadUrl: string): Promise<UserD
       const parsed = JSON.parse(trimmed);
       if (Array.isArray(parsed)) {
         records = parsed;
+      } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.day_totals)) {
+        records = parsed.day_totals;
       } else if (parsed && typeof parsed === 'object' && Array.isArray((parsed as Record<string, unknown>).user_totals)) {
         // Pre-aggregated mock format — no per-day records available
         return [];
@@ -1095,14 +1112,32 @@ export async function downloadUserDayRecords(downloadUrl: string): Promise<UserD
  */
 export async function fetchRawUserDayRecords(
   request: MetricsReportRequest,
-  headers: HeadersInit
+  headers: HeadersInit,
+  mockEndDay = toDateString(new Date())
 ): Promise<UserDayRecord[]> {
-  const { download_links } = await requestUserDownloadLinks(request, headers, '28-day');
+  const mocked = isMockMode() || request.isMocked;
+  // The enterprise fixture contains only user_totals; share the per-day organization fixture.
+  const { download_links } = await requestUserDownloadLinks(
+    mocked ? { ...request, scope: 'organization', isMocked: true } : request,
+    headers,
+    '28-day'
+  );
 
   if (!download_links || download_links.length === 0) {
     return [];
   }
 
   const batches = await Promise.all(download_links.map(url => downloadUserDayRecords(url)));
-  return batches.flat();
+  const records = batches.flat();
+  if (!mocked || !records.length) return records;
+
+  const latestDay = records.reduce((latest, record) => record.day > latest ? record.day : latest, records[0]!.day);
+  const offset = new Date(mockEndDay).getTime() - new Date(latestDay).getTime();
+  const shift = (day: string) => toDateString(new Date(new Date(day).getTime() + offset));
+  return records.map(record => ({
+    ...record,
+    day: shift(record.day),
+    report_start_day: shift(record.report_start_day),
+    report_end_day: shift(record.report_end_day),
+  }));
 }

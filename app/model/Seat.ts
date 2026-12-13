@@ -1,3 +1,12 @@
+interface SeatInput {
+    assignee?: { login: string; id: number } | null;
+    assigning_team?: { name: string } | null;
+    created_at: string;
+    last_activity_at: string;
+    last_activity_editor: string;
+    plan_type: string;
+}
+
 export class Seat {
     login: string;
     id: number;
@@ -15,7 +24,8 @@ export class Seat {
     /** Last day the seat was known assigned (usage), YYYY-MM-DD. Null if still assigned. */
     removed_at?: string | null;
 
-    constructor(data: any) {
+    constructor(value: unknown) {
+        const data = value as SeatInput;
         // Empty string (not a real GitHub login) when there's no assignee, so
         // the self-only filter can never match an assigneeless seat to a caller.
         this.login = data.assignee ? data.assignee.login : (data.login || '');
@@ -36,8 +46,9 @@ export class TotalSeats {
     total_seats: number;
     seats: Seat[];
 
-    constructor(data: any) {
+    constructor(value: unknown) {
+        const data = value as { total_seats: number; seats: unknown[] };
         this.total_seats = data.total_seats;
-        this.seats = data.seats.map((seat: any) => new Seat(seat));
+        this.seats = data.seats.map(seat => new Seat(seat));
     }
 }

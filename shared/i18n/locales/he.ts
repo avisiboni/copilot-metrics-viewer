@@ -52,6 +52,8 @@ const he: MessageTree = {
     languages: 'שפות',
     editors: 'עורכים',
     copilotChat: "צ'אט Copilot",
+    agentActivity: 'פעילות Agent',
+    pullRequests: 'Pull requests',
     usageInsights: 'תובנות שימוש',
     users: 'ניתוח משתמשים',
     inviteMembers: 'הזמנת חברים',
